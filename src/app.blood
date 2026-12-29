@@ -182,9 +182,9 @@ fn truncate_str(s: str, max_bytes: u64) -> str {
 }
 
 fn clone_bytes(src: [u8]) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(src.len())
-    for b in src { out.push(b) }
-    out
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    out.push_bytes(src)
+    out.into_vec()
 }
 
 fn str_to_vec(s: str) -> Vec<u8> {
@@ -250,7 +250,14 @@ fn ChefApp.set_output(mut s: ChefApp, move bytes: Vec<u8>) {
 }
 
 pub fn ChefApp.set_input_bytes(mut s: ChefApp, data: [u8]) {
-    s.input_bytes = clone_bytes(data)
+    let n = data.len()
+    if s.input_bytes.len() == n {
+        if n > 0 {
+            let _ = std.slice.copy_from<u8>(mut s.input_bytes.items.slice_mut(0, n), data)
+        }
+    } else {
+        s.input_bytes = clone_bytes(data)
+    }
     s.input_rev += 1
     s.step_cursor = 0
     if s.auto_bake {
@@ -341,7 +348,6 @@ pub fn ChefApp.run_bake(mut s: ChefApp, max_steps: u64) {
     }
 
     let recipe = build_recipe_str(ids.view_of(), args.view_of(), enabled.view_of())
-    let input_copy = clone_bytes(s.input_bytes.view_of())
     let ran_ok = true
     let err_text = ""
     let out_bytes: Vec<u8> = []
@@ -349,7 +355,7 @@ pub fn ChefApp.run_bake(mut s: ChefApp, max_steps: u64) {
 
     provide { WebRandom, WebClock } {
         try {
-            let (res, trace) = bake_recipe_web(recipe, move input_copy, s.show_trace)?
+            let (res, trace) = bake_recipe_web_slice(recipe, s.input_bytes.view_of(), s.show_trace)?
             out_bytes = move res
             logs = move trace
         } catch {

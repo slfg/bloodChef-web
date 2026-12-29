@@ -135,3 +135,31 @@ test "headless ui.web.Surface renders 4 panes and modal dialog" {
     let hdr2 = surf.step_with(mut app, 2000u64, 0u32, 0u32, 0, 0, bloodchef.draw_app, bloodchef.update_app)
     assert hdr2.has_modal
 }
+
+test "set_input_bytes reuses same-size buffer and zero-copy slice bake handles pass-through" {
+    let app = bloodchef.ChefApp.new()
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ClearRecipe, ui.Cmds.new<bloodchef.Msg>())
+    app.set_input_bytes(std.bytes.of_str("hello"))
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "hello"
+    // Same-size overwrite (in-place copy_from path)
+    app.set_input_bytes(std.bytes.of_str("world"))
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "world"
+    // Flow-only recipe executes zero transforming ops (copy_slice_to_vec fallback)
+    provide { bloodchef.WebRandom, bloodchef.WebClock } {
+        let (out, _logs) = try {
+            bloodchef.bake_recipe_web_slice("label start | ret", std.bytes.of_str("unchanged"), false)?
+        } catch {
+            bloodchef.ChefError { .. } => {
+                assert false
+                let empty_b: Vec<u8> = []
+                let empty_s: Vec<str> = []
+                (empty_b, empty_s)
+            }
+        }
+        assert std.text.from_utf8_lossy(out.view_of()) == "unchanged"
+    }
+    // Empty input
+    app.set_input_bytes([])
+    assert app.input_bytes.len() == 0
+    assert app.output_bytes.len() == 0
+}

@@ -726,6 +726,18 @@ pub fn bake_recipe_web(recipe: str, move input: Vec<u8>, trace: bool) -> (Vec<u8
     bake_steps_web(steps, move input, trace)?
 }
 
+pub fn bake_recipe_web_slice(recipe: str, input: [u8], trace: bool) -> (Vec<u8>, Vec<str>) needs { std.sys.Random, std.sys.Clock } fails { ChefError } {
+    let steps = parse_recipe(recipe)?
+    let cache = new_exec_cache(steps.len())
+    bake_steps_inner_slice(steps, mut cache, input, trace)?
+}
+
+priv fn copy_slice_to_vec(src: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    out.push_bytes(src)
+    out.into_vec()
+}
+
 priv fn compile_flow_regex(pat: str) -> regex.Matcher fails { ChefError } {
     try {
         regex.Matcher.compile(pat, regex.CompileOptions { unicode: false, budget: .Runtime })?
@@ -741,7 +753,56 @@ priv fn flow_regex_match(data: [u8], m: regex.Matcher) -> Option<str> {
     }
 }
 
+priv fn exec_step_slice(step: RecipeStep, mut cache: ExecCache, pc: u64, data: [u8]) -> Vec<u8> needs { std.sys.Random, std.sys.Clock } fails { ChefError } {
+    match step.op {
+        .Regex(opts) => {
+            if cache.matchers[pc] is .None {
+                cache.matchers[pc] = .Some(compile_regex_opts(opts)?)
+            }
+            match cache.matchers[pc] {
+                .Some(m) => run_regex_with_matcher(data, opts, m)?,
+                .None => copy_slice_to_vec(data),
+            }
+        }
+        .Replace { opts } if opts.is_regex && !opts.find.is_empty() => {
+            if cache.matchers[pc] is .None {
+                cache.matchers[pc] = .Some(compile_replace_regex(opts.find)?)
+            }
+            match cache.matchers[pc] {
+                .Some(m) => run_replace_with_matcher(data, opts, m),
+                .None => copy_slice_to_vec(data),
+            }
+        }
+        .Fork { sub, delim } => {
+            if cache.sub_steps[pc] is .None {
+                cache.sub_steps[pc] = .Some(parse_recipe(sub)?)
+            }
+            match cache.sub_steps[pc] {
+                .Some(ss) => run_fork_parsed(data, ss, delim)?,
+                .None => copy_slice_to_vec(data),
+            }
+        }
+        .Subsection { pat, sub } => {
+            if cache.sub_steps[pc] is .None {
+                cache.sub_steps[pc] = .Some(parse_recipe(sub)?)
+            }
+            if cache.matchers[pc] is .None {
+                cache.matchers[pc] = .Some(compile_flow_regex(pat)?)
+            }
+            match (cache.matchers[pc], cache.sub_steps[pc]) {
+                (.Some(m), .Some(ss)) => run_subsection_compiled(data, m, ss)?,
+                _ => copy_slice_to_vec(data),
+            }
+        }
+        _ => apply_op(step.op, data)?,
+    }
+}
+
 priv fn bake_steps_inner(steps: [RecipeStep], mut cache: ExecCache, move input: Vec<u8>, trace: bool) -> (Vec<u8>, Vec<str>) needs { std.sys.Random, std.sys.Clock } fails { ChefError } {
+    bake_steps_inner_slice(steps, mut cache, input.view_of(), trace)?
+}
+
+priv fn bake_steps_inner_slice(steps: [RecipeStep], mut cache: ExecCache, input: [u8], trace: bool) -> (Vec<u8>, Vec<str>) needs { std.sys.Random, std.sys.Clock } fails { ChefError } {
     let labels: Map<str, u64> = Map.new()
     for i in 0..steps.len() {
         match steps[i].op {
@@ -751,7 +812,8 @@ priv fn bake_steps_inner(steps: [RecipeStep], mut cache: ExecCache, move input: 
     }
     let jump_counts: Map<u64, u64> = Map.new()
     let logs: Vec<str> = []
-    let data = move input
+    let has_owned = false
+    let owned: Vec<u8> = []
     let pc: u64 = 0
     while pc < steps.len() {
         let step = steps[pc]
@@ -764,8 +826,9 @@ priv fn bake_steps_inner(steps: [RecipeStep], mut cache: ExecCache, move input: 
                     if cache.matchers[pc] is .None {
                         cache.matchers[pc] = .Some(compile_flow_regex(pat)?)
                     }
+                    let cur: [u8] = if has_owned { owned.view_of() } else { input }
                     let hit_opt: Option<str> = match cache.matchers[pc] {
-                        .Some(m) => flow_regex_match(data, m),
+                        .Some(m) => flow_regex_match(cur, m),
                         .None => .None,
                     }
                     if hit_opt is .Some(hit) {
@@ -781,8 +844,9 @@ priv fn bake_steps_inner(steps: [RecipeStep], mut cache: ExecCache, move input: 
                     if cache.matchers[pc] is .None {
                         cache.matchers[pc] = .Some(compile_flow_regex(pat)?)
                     }
+                    let cur: [u8] = if has_owned { owned.view_of() } else { input }
                     let matched = match cache.matchers[pc] {
-                        .Some(m) => m.is_match_bytes_at(data, 0),
+                        .Some(m) => m.is_match_bytes_at(cur, 0),
                         .None => false,
                     }
                     if invert { !matched } else { matched }
@@ -799,64 +863,23 @@ priv fn bake_steps_inner(steps: [RecipeStep], mut cache: ExecCache, move input: 
                     pc += 1
                 }
             }
-            .Regex(opts) => {
-                let before = data.len()
-                if cache.matchers[pc] is .None {
-                    cache.matchers[pc] = .Some(compile_regex_opts(opts)?)
-                }
-                data = match cache.matchers[pc] {
-                    .Some(m) => run_regex_with_matcher(data, opts, m)?,
-                    .None => data,
-                }
-                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${data.len()} B") }
-                pc += 1
-            }
-            .Replace { opts } if opts.is_regex && !opts.find.is_empty() => {
-                let before = data.len()
-                if cache.matchers[pc] is .None {
-                    cache.matchers[pc] = .Some(compile_replace_regex(opts.find)?)
-                }
-                data = match cache.matchers[pc] {
-                    .Some(m) => run_replace_with_matcher(data, opts, m),
-                    .None => data,
-                }
-                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${data.len()} B") }
-                pc += 1
-            }
-            .Fork { sub, delim } => {
-                let before = data.len()
-                if cache.sub_steps[pc] is .None {
-                    cache.sub_steps[pc] = .Some(parse_recipe(sub)?)
-                }
-                data = match cache.sub_steps[pc] {
-                    .Some(ss) => run_fork_parsed(data, ss, delim)?,
-                    .None => data,
-                }
-                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${data.len()} B") }
-                pc += 1
-            }
-            .Subsection { pat, sub } => {
-                let before = data.len()
-                if cache.sub_steps[pc] is .None {
-                    cache.sub_steps[pc] = .Some(parse_recipe(sub)?)
-                }
-                if cache.matchers[pc] is .None {
-                    cache.matchers[pc] = .Some(compile_flow_regex(pat)?)
-                }
-                data = match (cache.matchers[pc], cache.sub_steps[pc]) {
-                    (.Some(m), .Some(ss)) => run_subsection_compiled(data, m, ss)?,
-                    _ => data,
-                }
-                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${data.len()} B") }
-                pc += 1
-            }
             _ => {
-                let before = data.len()
-                data = apply_op(step.op, data)?
-                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${data.len()} B") }
+                let before = if has_owned { owned.len() } else { input.len() }
+                let next = if has_owned {
+                    exec_step_slice(step, mut cache, pc, owned.view_of())?
+                } else {
+                    exec_step_slice(step, mut cache, pc, input)?
+                }
+                owned = move next
+                has_owned = true
+                if trace { logs.push("[${pc + 1}/${steps.len()}] ${step.name}: $before B -> ${owned.len()} B") }
                 pc += 1
             }
         }
     }
-    (data, logs)
+    if has_owned {
+        (owned, logs)
+    } else {
+        (copy_slice_to_vec(input), logs)
+    }
 }
