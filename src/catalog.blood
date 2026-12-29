@@ -499,8 +499,8 @@ priv fn add_forensics_ops(mut out: Vec<OpDef>) {
     push_op(mut out, c, "yara", "YARA Rules", "--rule 'rule r { strings: $$a = \"http\" condition: $$a }'", "--rule TEXT [--json]", "Match YARA-lite text, hex, or regex rules.")
     push_op(mut out, c, "plist", "Parse Plist", "", "", "Decode XML or binary bplist00 Apple property lists.")
     push_op(mut out, c, "elf-info", "ELF Info", "", "[--syms]", "Inspect ELF sections, segments, and symbols.")
-    push_op(mut out, c, "exif", "Extract EXIF", "", "", "Read EXIF metadata tags from JPEG images.")
-    push_op(mut out, c, "remove-exif", "Remove EXIF", "", "", "Strip EXIF metadata segments from JPEG images.")
+    push_op(mut out, c, "exif", "Extract Metadata", "", "", "Inspect EXIF, ExifIFD, GPS, XMP, IPTC, ICC, text chunks, and comments from JPEG, PNG, WebP, GIF, and TIFF images.")
+    push_op(mut out, c, "remove-exif", "Remove Metadata", "", "[--keep-icc]", "Losslessly strip metadata from JPEG, PNG, WebP, GIF, and TIFF images (optionally keep ICC profiles).")
     push_op(mut out, c, "id3", "Extract ID3", "", "", "Read ID3 tags from MP3 audio buffers.")
     push_op(mut out, c, "debruijn", "De Bruijn Pattern", "-n 256", "[-n LEN] [--find]", "Generate cyclic pattern or locate crash offset.")
 }
