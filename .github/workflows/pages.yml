@@ -41,14 +41,24 @@ jobs:
           BLOOD_TOOLCHAIN: local
         run: |
           set -euo pipefail
-          blood --version
-          wasm_ld="$(command -v wasm-ld || find /usr/bin -maxdepth 1 -name 'wasm-ld*' | head -n 1)"
-          test -n "$wasm_ld"
-          blood check --all-errors
-          BLOOD_WASM_LD="$wasm_ld" \
-            blood build bloodchef_web --target wasm32-unknown-unknown --emit cdylib --release -o web/surface.wasm
-          ls -lh web/surface.wasm
-          node -e "const fs=require('fs'),m=new WebAssembly.Module(fs.readFileSync('web/surface.wasm')),i=WebAssembly.Module.imports(m);console.log('imports:',i.length,'exports:',WebAssembly.Module.exports(m).length);if(i.length)process.exit(1)"
+          {
+            blood --version
+            wasm_ld="$(command -v wasm-ld || find /usr -name 'wasm-ld*' -type f,l 2>/dev/null | head -n 1 || true)"
+            echo "wasm_ld=${wasm_ld:-<missing>}"
+            test -n "$wasm_ld"
+            blood pkg fetch
+            blood check --all-errors
+            BLOOD_WASM_LD="$wasm_ld" \
+              blood build bloodchef_web --target wasm32-unknown-unknown --emit cdylib --release -o web/surface.wasm
+            ls -lh web/surface.wasm
+            node -e "const fs=require('fs'),m=new WebAssembly.Module(fs.readFileSync('web/surface.wasm')),i=WebAssembly.Module.imports(m);console.log('imports:',i.length,'exports:',WebAssembly.Module.exports(m).length);if(i.length)process.exit(1)"
+          } > /tmp/build.log 2>&1 || {
+            cat /tmp/build.log
+            msg="$(tail -n 15 /tmp/build.log | tr '\r\n' '  ' | sed 's/%/%25/g' | cut -c1-900)"
+            echo "::error title=Blood build failed::$msg"
+            exit 1
+          }
+          cat /tmp/build.log
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
