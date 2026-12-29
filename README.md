@@ -1,8 +1,20 @@
 # BloodChef Web
 
-A pure [Blood](https://github.com/anomalyco/blood) browser port of [`bloodchef-cli`](https://github.com/slfg/bloodChef) `v0.9.1`, built with Blood's `pkg/ui` and `pkg/ui/web` compiled to a zero-import `wasm32-unknown-unknown` module (`surface.wasm`). It mirrors CyberChef's 4-pane workflow (Operations, Recipe, Input, Output) with BloodChef's own dark crimson aesthetic.
+A pure [Blood](https://github.com/anomalyco/blood) browser port of [`bloodchef-cli`](https://github.com/slfg/bloodChef) `v0.9.1`, built with Blood's `pkg/ui` and `pkg/ui/web` compiled to a zero-import `wasm32-unknown-unknown` module (`surface.wasm`). It mirrors CyberChef's 4-pane workflow (Operations, Recipe, Input, Output) with BloodChef's own dark crimson aesthetic. Live at **[slfg.github.io/bloodChef-web](https://slfg.github.io/bloodChef-web/)**.
 
 > **Pre-alpha & unaudited cryptography disclaimer:** BloodChef Web is pre-alpha software and relies on Blood's unaudited `std.crypto` library. In addition, the zero-import WebAssembly build uses deterministic in-module `WebRandom` (NOT Web Crypto CSPRNG) and a zero-valued deterministic `WebClock` (non-blocking `sleep`). **Do not use BloodChef Web for real secrets or security-sensitive tasks.** Run cryptographic operations requiring real entropy or wall-clock UTC time with [`bloodchef-cli`](https://github.com/slfg/bloodChef) instead.
+
+## Benchmarks vs CyberChef `11.7.0`
+
+Measured live website vs website in Chromium (`https://slfg.github.io/bloodChef-web/` at commit `200eeff` vs `https://gchq.github.io/CyberChef/` `v11.7.0`), `1` warmup + `5` timed runs with identical deterministic xorshift32 inputs, median reported (`13/13` won; outputs cross-checked by SHA-256 / digest). BloodChef Web timings include copying the input buffer into Wasm linear memory via `chef_set_input` (with `memcpy` and zero-copy first-step `bake_recipe_web_slice`); CyberChef reports Web Worker `bakeComplete` duration (integer ms).
+
+![BloodChef Web vs CyberChef 11.7.0 Latency](docs/benchmarks/bloodchef-web-vs-cyberchef.png)
+
+![BloodChef Web Speedup vs CyberChef 11.7.0](docs/benchmarks/bloodchef-web-speedup.png)
+
+- **Page load & footprint:** Gzipped transfer **`2.31 MiB`** vs **`4.15 MiB`** (**`1.79×` smaller**), decoded payload **`6.50 MiB`** vs **`14.12 MiB`** (**`2.17×` smaller**), load event **`789 ms`** vs **`1,261 ms`** (**`1.60×` faster**), idle memory **`16.5 MiB`** (`3.1` JS + `13.4` Wasm) vs **`59.0 MiB`** JS heap (**`3.58×` lower**), cold Wasm instantiate + first `1280×800` frame **`62.8 ms`** (`10.3 ms` warm compile), and `0` third-party requests (CyberChef loads Google Analytics).
+- **Highlights:** `CRC-32 (1 MiB)` **`788×`** (`0.5` vs `394 ms`), `Gzip Compress (1 MiB)` **`290×`** (`0.8` vs `232 ms`, `1,048,679 B` vs `1,049,368 B`), `To Hex (1 MiB)` **`253×`** (`0.3` vs `76 ms`), `From Base64 (1.33 MiB)` **`92.2×`** (`0.9` vs `83 ms`), `To Base64 (1 MiB)` **`40.0×`** (`0.5` vs `20 ms`), `MD5 (1 MiB)` **`25.8×`** (`1.9` vs `49 ms`), `AES-128-GCM (1 MiB)` **`21.1×`** (`2.7` vs `57 ms`, identical ciphertext SHA-256), `From Hex (2 MiB)` **`15.4×`** (`4.8` vs `74 ms`), `SHA-256 (1 MiB)` **`8.75×`** (`4.0` vs `35 ms`), `PBKDF2-SHA256 (100k)` **`5.77×`** (`109.8` vs `634 ms`), `DES-CBC (256 KiB)` **`4.10×`** (`3.9` vs `16 ms`), `Entropy (8 MiB)` **`2.00×`** (`5.0` vs `10 ms`, identical `7.999978`).
+- **Notes:** `* XOR Brute Force (8 KiB)`: BloodChef `-B --top 0` (`14.6 ms` vs `67 ms`, **`4.59×`**) previews all 256 keys (`37 KB`), whereas CyberChef outputs all 256 full 8 KiB decodings (`3.27 MB`); BloodChef `-B --top 1 --raw` returns the recovered plaintext in `7.4 ms`. Removing the extra byte-by-byte `clone_bytes` copies cut `Entropy (8 MiB)` from `14.5 ms` (`1.45×` slower) to `5.0 ms` (`2.00×` faster).
 
 ## Architecture
 
