@@ -1,0 +1,553 @@
+namespace bloodchef
+
+// === Remaining CyberChef Utils & Code-Tidy Ops (16 P3 Utils + syntax-hl + jq) ===
+
+/// Adds line numbers (`--start N`, `--sep S`, `--width W`).
+pub fn run_add_line_numbers(input: [u8], start: u64, sep: str, width: u64) -> Vec<u8> {
+    let text = std.text.from_utf8_lossy(input)
+    let lines = text.lines()
+    let out = std.bytes.Bytes.with_capacity(input.len() + lines.len() * 8)
+    let eff_sep = if sep.is_empty() { "\t" } else { sep }
+    for i in 0..lines.len() {
+        let num = "${start + i}"
+        if width > num.len() {
+            for _ in 0..(width - num.len()) { out.push_byte(' ') }
+        }
+        out.push_str(num)
+        out.push_str(eff_sep)
+        out.push_str(lines[i])
+        out.push_byte('\n')
+    }
+    out.into_vec()
+}
+
+/// Removes leading line-number prefixes (`12: `, `12\t`, `  12. `).
+pub fn run_remove_line_numbers(input: [u8]) -> Vec<u8> {
+    let text = std.text.from_utf8_lossy(input)
+    let lines = text.lines()
+    let out = std.bytes.Bytes.with_capacity(input.len())
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let p: u64 = 0
+        while p < line.len() && (line.byte(p) == ' ' || line.byte(p) == '\t') { p += 1 }
+        let d_start = p
+        while p < line.len() && line.byte(p) >= '0' && line.byte(p) <= '9' { p += 1 }
+        if p > d_start && p < line.len() {
+            let c = line.byte(p)
+            if c == '\t' || c == ':' || c == '.' || c == '|' || c == ')' || c == ' ' {
+                p += 1
+                while p < line.len() && line.byte(p) == ' ' { p += 1 }
+                out.push_str(line[p..line.len()])
+            } else {
+                out.push_str(line)
+            }
+        } else {
+            out.push_str(line)
+        }
+        out.push_byte('\n')
+    }
+    out.into_vec()
+}
+
+@derive(Copy)
+pub struct RmWsOptions {
+    pub spaces: bool = true
+    pub tabs: bool = true
+    pub cr: bool = true
+    pub lf: bool = true
+}
+
+/// Removes selected ASCII whitespace characters.
+pub fn run_remove_ws(input: [u8], opts: RmWsOptions) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(input.len())
+    for i in 0..input.len() {
+        let b = input[i]
+        let drop = (opts.spaces && b == ' ') || (opts.tabs && b == '\t') || (opts.cr && b == '\r') || (opts.lf && b == '\n')
+        if !drop { out.push_byte(b) }
+    }
+    out.into_vec()
+}
+
+priv fn myers_find_mid(a: [u64], a0: u64, a1: u64, b: [u64], b0: u64, b1: u64, mut vf: [i64], mut vb: [i64], off: i64) -> (u64, u64, u64, u64) {
+    let n = (a1 - a0).to_i64()
+    let m = (b1 - b0).to_i64()
+    let max_d = (n + m + 1) / 2
+    let delta = n - m
+    let odd = (delta & 1) != 0
+    vf[(off + 1).to_u64()] = 0
+    vb[(off + 1).to_u64()] = 0
+    for d in 0..(max_d + 1) {
+        let k = -d
+        while k <= d {
+            let idx = (off + k).to_u64()
+            let x = if k == -d || (k != d && vf[idx - 1] < vf[idx + 1]) {
+                vf[idx + 1]
+            } else {
+                vf[idx - 1] + 1
+            }
+            let y = x - k
+            let xs = x
+            let ys = y
+            while x < n && y < m && a[a0 + x.to_u64()] == b[b0 + y.to_u64()] {
+                x += 1
+                y += 1
+            }
+            vf[idx] = x
+            if odd {
+                let kb = delta - k
+                if kb >= -(d - 1) && kb <= (d - 1) {
+                    if x + vb[(off + kb).to_u64()] >= n {
+                        return (a0 + xs.to_u64(), b0 + ys.to_u64(), a0 + x.to_u64(), b0 + y.to_u64())
+                    }
+                }
+            }
+            k += 2
+        }
+        let kb = -d
+        while kb <= d {
+            let idx = (off + kb).to_u64()
+            let u = if kb == -d || (kb != d && vb[idx - 1] < vb[idx + 1]) {
+                vb[idx + 1]
+            } else {
+                vb[idx - 1] + 1
+            }
+            let v = u - kb
+            let us = u
+            let vs = v
+            while u < n && v < m && a[a1 - 1 - u.to_u64()] == b[b1 - 1 - v.to_u64()] {
+                u += 1
+                v += 1
+            }
+            vb[idx] = u
+            if !odd {
+                let kf = delta - kb
+                if kf >= -d && kf <= d {
+                    if vf[(off + kf).to_u64()] + u >= n {
+                        return (a1 - u.to_u64(), b1 - v.to_u64(), a1 - us.to_u64(), b1 - vs.to_u64())
+                    }
+                }
+            }
+            kb += 2
+        }
+    }
+    (a0, b0, a0, b0)
+}
+
+priv fn flush_hunk(mut del: Vec<str>, mut ins: Vec<str>, mut out: std.bytes.Bytes) {
+    for s in del { out.push_str("- $s\n") }
+    for s in ins { out.push_str("+ $s\n") }
+    del.clear()
+    ins.clear()
+}
+
+priv fn myers_emit(a_ids: [u64], b_ids: [u64], a_lines: [str], b_lines: [str], a0_in: u64, a1_in: u64, b0_in: u64, b1_in: u64, mut vf: [i64], mut vb: [i64], off: i64, mut del: Vec<str>, mut ins: Vec<str>, mut out: std.bytes.Bytes) {
+    let a0 = a0_in
+    let a1 = a1_in
+    let b0 = b0_in
+    let b1 = b1_in
+    while a0 < a1 && b0 < b1 && a_ids[a0] == b_ids[b0] {
+        flush_hunk(mut del, mut ins, mut out)
+        out.push_str("  ${a_lines[a0]}\n")
+        a0 += 1; b0 += 1
+    }
+    let suf_end_a = a1
+    while a0 < a1 && b0 < b1 && a_ids[a1 - 1] == b_ids[b1 - 1] {
+        a1 -= 1; b1 -= 1
+    }
+    if a0 == a1 {
+        for j in b0..b1 { ins.push(b_lines[j].clone()) }
+    } else if b0 == b1 {
+        for i in a0..a1 { del.push(a_lines[i].clone()) }
+    } else {
+        let (ax0, by0, ax1, by1) = myers_find_mid(a_ids, a0, a1, b_ids, b0, b1, mut vf, mut vb, off)
+        myers_emit(a_ids, b_ids, a_lines, b_lines, a0, ax0, b0, by0, mut vf, mut vb, off, mut del, mut ins, mut out)
+        if ax1 > ax0 {
+            flush_hunk(mut del, mut ins, mut out)
+            for i in ax0..ax1 { out.push_str("  ${a_lines[i]}\n") }
+        }
+        myers_emit(a_ids, b_ids, a_lines, b_lines, ax1, a1, by1, b1, mut vf, mut vb, off, mut del, mut ins, mut out)
+    }
+    if suf_end_a > a1 {
+        flush_hunk(mut del, mut ins, mut out)
+        for i in a1..suf_end_a { out.push_str("  ${a_lines[i]}\n") }
+    }
+}
+
+priv fn intern_diff_ids(lines: [str], start: u64, end: u64, mut intern: Map<str, u64>, mut next_id: u64) -> Vec<u64> {
+    let ids: Vec<u64> = Vec.with_capacity(end - start)
+    for i in start..end {
+        let line = lines[i]
+        let id = match intern.lookup(line) {
+            .Some(existing) => existing,
+            .None => {
+                let nid = next_id
+                next_id += 1
+                intern.insert(line.clone(), nid)
+                nid
+            }
+        }
+        ids.push(id)
+    }
+    ids
+}
+
+/// Line-based linear-space Myers diff (`--other TEXT`, or splits input on `\n---\n`).
+pub fn run_diff(input: [u8], other: str) -> Vec<u8> fails { ChefError } {
+    let text = std.text.from_utf8_lossy(input)
+    let left = ""
+    let right = ""
+    if !other.is_empty() {
+        left = text
+        right = other.clone()
+    } else if (try text.find("\n---\n")) is .Ok(sep) {
+        left = text[0..sep].clone()
+        right = text[(sep + 5)..text.len()].clone()
+    } else {
+        fail usage_err("diff requires --other TEXT or a '\\n---\\n' separator in input")
+    }
+    let a = left.lines()
+    let b = right.lines()
+    let m = a.len()
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(left.len() + right.len() + (m + n) * 3)
+
+    let prefix: u64 = 0
+    while prefix < m && prefix < n && a[prefix] == b[prefix] {
+        out.push_str("  ${a[prefix]}\n")
+        prefix += 1
+    }
+    let a_end = m
+    let b_end = n
+    while a_end > prefix && b_end > prefix && a[a_end - 1] == b[b_end - 1] {
+        a_end -= 1; b_end -= 1
+    }
+    let mid_m = a_end - prefix
+    let mid_n = b_end - prefix
+    if mid_m == 0 {
+        for j in prefix..b_end { out.push_str("+ ${b[j]}\n") }
+    } else if mid_n == 0 {
+        for i in prefix..a_end { out.push_str("- ${a[i]}\n") }
+    } else {
+        let intern: Map<str, u64> = Map.new()
+        let next_id: u64 = 0
+        let a_ids = intern_diff_ids(a, prefix, a_end, mut intern, mut next_id)
+        let b_ids = intern_diff_ids(b, prefix, b_end, mut intern, mut next_id)
+        let max_d = (mid_m + mid_n + 1) / 2
+        let vlen = max_d * 2 + 5
+        let off = max_d.to_i64() + 2
+        let vf: Vec<i64> = Vec.filled(vlen, 0)
+        let vb: Vec<i64> = Vec.filled(vlen, 0)
+        let del: Vec<str> = []
+        let ins: Vec<str> = []
+        myers_emit(a_ids, b_ids, a[prefix..a_end], b[prefix..b_end], 0, mid_m, 0, mid_n, mut vf, mut vb, off, mut del, mut ins, mut out)
+        flush_hunk(mut del, mut ins, mut out)
+    }
+    for i in a_end..m { out.push_str("  ${a[i]}\n") }
+    out.into_vec()
+}
+
+/// Filters lines matching a regex (or literal substring with `--literal`), optionally inverted.
+pub fn run_filter(input: [u8], pat: str, invert: bool, icase: bool, literal: bool) -> Vec<u8> fails { ChefError } {
+    if pat.is_empty() { fail usage_err("filter requires a pattern") }
+    let text = std.text.from_utf8_lossy(input)
+    let lines = text.lines()
+    let out = std.bytes.Bytes.new()
+    if literal {
+        let needle = if icase { to_lower_ascii(pat) } else { pat.clone() }
+        for line in lines {
+            let hay = if icase { to_lower_ascii(line) } else { line.clone() }
+            let hit = hay.contains(needle)
+            if (hit && !invert) || (!hit && invert) {
+                out.push_str(line); out.push_byte('\n')
+            }
+        }
+        return out.into_vec()
+    }
+    let eff = if icase { "(?i)$pat" } else { pat.clone() }
+    let m = compile_replace_regex(eff)?
+    let spans: buf<regex.Span> = std.buf.new<regex.Span>()
+    for line in lines {
+        spans = std.buf.new<regex.Span>()
+        m.find_all_bytes_into(line, mut spans)
+        let hit = std.buf.len(spans) > 0
+        if (hit && !invert) || (!hit && invert) {
+            out.push_str(line); out.push_byte('\n')
+        }
+    }
+    out.into_vec()
+}
+
+/// Keeps the first N lines (or bytes when `bytes_mode` is true).
+pub fn run_head(input: [u8], count: u64, bytes_mode: bool) -> Vec<u8> {
+    if bytes_mode {
+        let take = std.num.min(count, input.len())
+        let out = std.bytes.Bytes.with_capacity(take)
+        out.push_bytes(input[0..take])
+        return out.into_vec()
+    }
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let take = std.num.min(count, lines.len())
+    let out = std.bytes.Bytes.new()
+    for i in 0..take { out.push_str(lines[i]); out.push_byte('\n') }
+    out.into_vec()
+}
+
+/// Keeps the last N lines (or bytes when `bytes_mode` is true).
+pub fn run_tail(input: [u8], count: u64, bytes_mode: bool) -> Vec<u8> {
+    if bytes_mode {
+        let start = if count >= input.len() { 0 } else { input.len() - count }
+        let out = std.bytes.Bytes.with_capacity(input.len() - start)
+        out.push_bytes(input[start..input.len()])
+        return out.into_vec()
+    }
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let start = if count >= lines.len() { 0 } else { lines.len() - count }
+    let out = std.bytes.Bytes.new()
+    for i in start..lines.len() { out.push_str(lines[i]); out.push_byte('\n') }
+    out.into_vec()
+}
+
+@derive(Copy)
+pub struct SortOptions {
+    pub reverse: bool = false
+    pub numeric: bool = false
+    pub icase: bool = false
+}
+
+/// Sorts lines (lexicographic, case-insensitive, or numeric, optional reverse).
+pub fn run_sort(input: [u8], opts: SortOptions) -> Vec<u8> {
+    let lines = std.text.from_utf8_lossy(input).lines()
+    lines.sort_by { a, b =>
+        let ord: Ordering = if opts.numeric {
+            let fa_opt: Option<f64> = try std.num.parse_f64(a.trim())
+            let fb_opt: Option<f64> = try std.num.parse_f64(b.trim())
+            let fa = fa_opt ?? 0.0
+            let fb = fb_opt ?? 0.0
+            if fa < fb { .Less } else if fa > fb { .Greater } else { a.cmp(b) }
+        } else if opts.icase {
+            to_lower_ascii(a).cmp(to_lower_ascii(b))
+        } else {
+            a.cmp(b)
+        }
+        if opts.reverse {
+            match ord { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+        } else {
+            ord
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(input.len() + 1)
+    for line in lines { out.push_str(line); out.push_byte('\n') }
+    out.into_vec()
+}
+
+/// Splits input on `delim` and rejoins with `join_with`.
+pub fn run_split(input: [u8], delim: str, join_with: str) -> Vec<u8> {
+    let d = if delim.is_empty() { "," } else { delim }
+    let j = if join_with.is_empty() { "\n" } else { join_with }
+    let parts = std.text.from_utf8_lossy(input).split(d)
+    let out = std.bytes.Bytes.with_capacity(input.len() + 4)
+    for i in 0..parts.len() {
+        if i > 0 { out.push_str(j) }
+        out.push_str(parts[i])
+    }
+    if j == "\n" && parts.len() > 0 { out.push_byte('\n') }
+    out.into_vec()
+}
+
+/// Deduplicates lines preserving first-seen order (`--count` prefixes counts).
+pub fn run_uniq(input: [u8], show_count: bool, icase: bool) -> Vec<u8> {
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let keys: Vec<str> = []
+    let display: Vec<str> = []
+    let counts: Vec<u64> = []
+    let idx_map: Map<str, u64> = Map.new()
+    for line in lines {
+        let k = if icase { to_lower_ascii(line) } else { line.clone() }
+        if idx_map.lookup(k) is .Some(idx) {
+            counts[idx] += 1
+        } else {
+            idx_map.insert(k.clone(), keys.len())
+            keys.push(k)
+            display.push(line.clone())
+            counts.push(1)
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    for i in 0..display.len() {
+        if show_count { out.push_str("${counts[i]}\t") }
+        out.push_str(display[i]); out.push_byte('\n')
+    }
+    out.into_vec()
+}
+
+/// Shuffles lines using Fisher-Yates backed by `std.sys.Random`.
+pub fn run_shuffle(input: [u8]) -> Vec<u8> needs { std.sys.Random } fails { ChefError } {
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let n = lines.len()
+    if n > 1 {
+        let rbytes = try { std.sys.Random.bytes((n - 1) * 8)? } catch { std.os.Errno { code } => fail chef_err("rng failed ($code)") }
+        let i = n - 1
+        let ri: u64 = 0
+        while i > 0 {
+            let rv = rd_u64_be(rbytes, ri * 8)
+            ri += 1
+            let j = rv % (i + 1)
+            if j != i {
+                let tmp = lines[i].clone()
+                lines[i] = lines[j].clone()
+                lines[j] = tmp
+            }
+            i -= 1
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(input.len() + 1)
+    for line in lines { out.push_str(line); out.push_byte('\n') }
+    out.into_vec()
+}
+
+/// Sleeps for `ms` milliseconds (capped at 10,000 ms), then passes input through unchanged.
+pub fn run_sleep(input: [u8], ms: u64) -> Vec<u8> needs { std.sys.Clock } fails { ChefError } {
+    if ms > 10_000 { fail usage_err("sleep capped at 10000 ms") }
+    if ms > 0 {
+        std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1_000_000).to_i64() })
+    }
+    let out = std.bytes.Bytes.with_capacity(input.len())
+    out.push_bytes(input)
+    out.into_vec()
+}
+
+/// ASCII case conversion (lower / upper).
+pub fn run_case_simple(input: [u8], upper: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(input.len())
+    for i in 0..input.len() {
+        let b = input[i]
+        if upper && b >= 'a' && b <= 'z' { out.push_byte(b - 32) }
+        else if !upper && b >= 'A' && b <= 'Z' { out.push_byte(b + 32) }
+        else { out.push_byte(b) }
+    }
+    out.into_vec()
+}
+
+/// Formats delimited text (CSV/TSV/custom) into an aligned ASCII table.
+pub fn run_to_table(input: [u8], delim: str) -> Vec<u8> {
+    let d = if delim.is_empty() { "," } else { delim }
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let rows: Vec<Vec<str>> = []
+    let widths: Vec<u64> = []
+    for line in lines {
+        if line.is_empty() { continue }
+        let cols = line.split(d)
+        for c in 0..cols.len() {
+            let w = cols[c].trim().len()
+            if c >= widths.len() { widths.push(w) }
+            else if w > widths[c] { widths[c] = w }
+        }
+        rows.push(cols)
+    }
+    if rows.len() == 0 { return [] }
+    let out = std.bytes.Bytes.new()
+    for r in 0..rows.len() {
+        let cols = rows[r]
+        for c in 0..widths.len() {
+            if c > 0 { out.push_str(" | ") }
+            let cell = if c < cols.len() { cols[c].trim() } else { "" }
+            out.push_str(cell)
+            if c + 1 < widths.len() && widths[c] > cell.len() {
+                for _ in 0..(widths[c] - cell.len()) { out.push_byte(' ') }
+            }
+        }
+        out.push_byte('\n')
+        if r == 0 && rows.len() > 1 {
+            for c in 0..widths.len() {
+                if c > 0 { out.push_str("-+-") }
+                for _ in 0..widths[c] { out.push_byte('-') }
+            }
+            out.push_byte('\n')
+        }
+    }
+    out.into_vec()
+}
+
+/// Wraps each line at `width` bytes (default 76).
+pub fn run_wrap(input: [u8], width: u64) -> Vec<u8> {
+    let w = if width == 0 { 76 } else { width }
+    let lines = std.text.from_utf8_lossy(input).lines()
+    let out = std.bytes.Bytes.with_capacity(input.len() + lines.len() * 2)
+    for line in lines {
+        let pos: u64 = 0
+        while pos < line.len() {
+            let end = std.num.min(pos + w, line.len())
+            end = line.floor_char_boundary(end)
+            if end <= pos { end = line.len() }
+            out.push_str(line[pos..end])
+            out.push_byte('\n')
+            pos = end
+        }
+        if line.is_empty() { out.push_byte('\n') }
+    }
+    out.into_vec()
+}
+
+priv fn is_hl_keyword(w: str) -> bool {
+    match w {
+        "true" | "false" | "null" | "fn" | "let" | "pub" | "priv" | "struct" | "enum" |
+        "if" | "else" | "for" | "while" | "return" | "match" | "function" | "var" | "const" |
+        "def" | "class" | "import" | "from" | "select" | "where" | "and" | "or" | "not" => true,
+        _ => false,
+    }
+}
+
+/// ANSI terminal syntax highlighter for JSON, code, XML, and logs.
+pub fn run_syntax_hl(input: [u8]) -> Vec<u8> {
+    let s = std.text.from_utf8_lossy(input)
+    let out = std.bytes.Bytes.with_capacity(s.len() * 2)
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' {
+            let st = i
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+            out.push_str("\u{1b}[2m${s[st..i]}\u{1b}[0m")
+        } else if b == '"' || b == '\'' {
+            let q = b
+            let st = i
+            i += 1
+            while i < s.len() {
+                let c = s.byte(i)
+                i += 1
+                if c == '\\' && i < s.len() { i += 1 }
+                else if c == q { break }
+            }
+            out.push_str("\u{1b}[32m${s[st..i]}\u{1b}[0m")
+        } else if b >= '0' && b <= '9' {
+            let st = i
+            while i < s.len() && ((s.byte(i) >= '0' && s.byte(i) <= '9') || s.byte(i) == '.' || s.byte(i) == 'x' || (s.byte(i) >= 'a' && s.byte(i) <= 'f')) { i += 1 }
+            out.push_str("\u{1b}[33m${s[st..i]}\u{1b}[0m")
+        } else if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' {
+            let st = i
+            while i < s.len() && ((s.byte(i) >= 'a' && s.byte(i) <= 'z') || (s.byte(i) >= 'A' && s.byte(i) <= 'Z') || (s.byte(i) >= '0' && s.byte(i) <= '9') || s.byte(i) == '_') { i += 1 }
+            let word = s[st..i]
+            if is_hl_keyword(word) { out.push_str("\u{1b}[36m$word\u{1b}[0m") }
+            else { out.push_str(word) }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.into_vec()
+}
+
+/// JQ-style JSON query & pretty-print helper (`.` pretty-prints; `$.foo` runs jpath; else jsonata).
+pub fn run_jq(input: [u8], expr: str) -> Vec<u8> fails { ChefError } {
+    let e = expr.trim()
+    if e.is_empty() || e == "." {
+        return run_json(input, JsonOpOptions {})?
+    }
+    if e.starts_with("$.") || e.starts_with("$[") {
+        return run_jpath(input, e)?
+    }
+    if e.starts_with(".") {
+        return run_jpath(input, "$$${e}")?
+    }
+    run_jsonata(input, e)?
+}

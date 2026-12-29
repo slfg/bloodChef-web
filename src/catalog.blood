@@ -1,0 +1,661 @@
+namespace bloodchef
+
+/// Metadata for a single operation shown in the BloodChef Web catalog.
+pub struct OpDef {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub default_args: str
+    pub hint: str
+    pub description: str
+}
+
+/// One step in a built-in sample recipe.
+pub struct SampleStep {
+    pub id: str
+    pub args: str
+}
+
+/// Built-in example recipe with sample input and pipeline steps.
+pub struct SampleRecipe {
+    pub name: str
+    pub input: str
+    pub steps: Vec<SampleStep>
+}
+
+/// Exact CyberChef category order (excluding Multimedia).
+pub fn catalog_categories() -> Vec<str> {
+    let cats: Vec<str> = [
+        "Favourites",
+        "Data format",
+        "Encryption / Encoding",
+        "Public Key",
+        "Arithmetic / Logic",
+        "Networking",
+        "Language",
+        "Utils",
+        "Date / Time",
+        "Extractors",
+        "Compression",
+        "Hashing",
+        "Code tidy",
+        "Forensics",
+        "Flow control",
+        "Other",
+    ]
+    cats
+}
+
+priv fn push_op(
+    mut out: Vec<OpDef>,
+    cat: str,
+    id: str,
+    name: str,
+    default_args: str,
+    hint: str,
+    description: str,
+) {
+    out.push(OpDef {
+        id: id.clone(),
+        name: name.clone(),
+        category: cat.clone(),
+        default_args: default_args.clone(),
+        hint: hint.clone(),
+        description: description.clone(),
+    })
+}
+
+priv fn add_data_format_ops(mut out: Vec<OpDef>) {
+    let c = "Data format"
+    push_op(mut out, c, "hex", "To Hex", "", "[-s SEP] [-u] [-w N]", "Encode bytes as hexadecimal digits.")
+    push_op(mut out, c, "hex", "From Hex", "-d", "-d [-s SEP] [--strict]", "Decode hexadecimal digits to raw bytes.")
+    push_op(mut out, c, "b64", "To Base64", "", "[--url] [--no-pad] [-w N]", "Encode bytes using Base64.")
+    push_op(mut out, c, "b64", "From Base64", "-d", "-d [--url] [--no-pad] [--strict]", "Decode Base64 text to raw bytes.")
+    push_op(mut out, c, "b32", "To Base32", "", "[--hex] [--no-pad]", "Encode bytes using RFC 4648 Base32.")
+    push_op(mut out, c, "b32", "From Base32", "-d", "-d [--hex] [--no-pad]", "Decode Base32 text to raw bytes.")
+    push_op(mut out, c, "b45", "To Base45", "", "", "Encode bytes using RFC 9285 Base45.")
+    push_op(mut out, c, "b45", "From Base45", "-d", "-d", "Decode Base45 text to raw bytes.")
+    push_op(mut out, c, "b58", "To Base58", "", "[--flickr|--ripple] [--check]", "Encode bytes using Base58 / Base58Check.")
+    push_op(mut out, c, "b58", "From Base58", "-d", "-d [--flickr|--ripple] [--check] [--strict]", "Decode Base58 / Base58Check text to raw bytes.")
+    push_op(mut out, c, "b62", "To Base62", "", "", "Encode bytes using alphanumeric Base62.")
+    push_op(mut out, c, "b62", "From Base62", "-d", "-d", "Decode Base62 text to raw bytes.")
+    push_op(mut out, c, "b85", "To Base85", "", "[--z85|--rfc1924] [--wrap]", "Encode bytes using Ascii85 / Base85.")
+    push_op(mut out, c, "b85", "From Base85", "-d", "-d [--z85|--rfc1924] [--wrap]", "Decode Ascii85 / Base85 text to raw bytes.")
+    push_op(mut out, c, "z85", "To Z85", "", "[--wrap]", "Encode bytes using ZeroMQ Z85 alphabet.")
+    push_op(mut out, c, "z85", "From Z85", "-d", "-d [--wrap]", "Decode ZeroMQ Z85 text to raw bytes.")
+    push_op(mut out, c, "b92", "To Base92", "", "", "Encode bytes using Base92.")
+    push_op(mut out, c, "b92", "From Base92", "-d", "-d", "Decode Base92 text to raw bytes.")
+    push_op(mut out, c, "bech32", "To Bech32", "", "[--hrp bc] [--bech32m]", "Encode bytes as Bech32 / SegWit address string.")
+    push_op(mut out, c, "bech32", "From Bech32", "-d", "-d [--hrp bc] [--bech32m]", "Decode Bech32 string to raw bytes.")
+    push_op(mut out, c, "bech32m", "To Bech32m", "", "[--hrp bc]", "Encode bytes using Bech32m checksum variant.")
+    push_op(mut out, c, "base", "To Base / Radix", "--from 10 --to 16", "--from N --to M [--bytes [-d]] [-u]", "Convert integer or byte stream between radices.")
+    push_op(mut out, c, "base", "From Base / Radix", "--from 16 --to 10", "--from N --to M [--bytes [-d]] [-u]", "Convert radix-encoded value back to base 10.")
+    push_op(mut out, c, "bin", "To Binary", "", "[-s SEP] [-w N]", "Encode bytes as 8-bit binary strings.")
+    push_op(mut out, c, "bin", "From Binary", "-d", "-d [-s SEP]", "Decode binary bit strings to raw bytes.")
+    push_op(mut out, c, "oct", "To Octal", "", "[-s SEP] [-w N]", "Encode bytes as 3-digit octal values.")
+    push_op(mut out, c, "oct", "From Octal", "-d", "-d [-s SEP]", "Decode octal byte values to raw bytes.")
+    push_op(mut out, c, "charcode", "To Charcode", "", "[-s SEP] [-w N]", "Encode bytes as decimal character codes.")
+    push_op(mut out, c, "charcode", "From Charcode", "-d", "-d [-s SEP]", "Decode decimal character codes to raw bytes.")
+}
+
+priv fn add_data_format_extra_ops(mut out: Vec<OpDef>) {
+    let c = "Data format"
+    push_op(mut out, c, "html", "To HTML Entity", "", "[--all] [--hex]", "Escape text as HTML entities.")
+    push_op(mut out, c, "html", "From HTML Entity", "-d", "-d", "Decode named and numeric HTML entities.")
+    push_op(mut out, c, "qp", "To Quoted Printable", "", "[--header]", "Encode bytes as quoted-printable text.")
+    push_op(mut out, c, "qp", "From Quoted Printable", "-d", "-d [--header]", "Decode quoted-printable text to bytes.")
+    push_op(mut out, c, "escape", "Escape string", "", "[--all] [--json-safe]", "Escape control characters and special bytes.")
+    push_op(mut out, c, "escape", "Unescape string", "-d", "-d", "Unescape C, hex, and Unicode escape sequences.")
+    push_op(mut out, c, "u-escape", "Escape Unicode Characters", "", "[--style js|js-brace|css|html-hex|html-dec|pctu|python] [--all]", "Escape Unicode scalars using chosen syntax.")
+    push_op(mut out, c, "u-escape", "Unescape Unicode Characters", "-d", "-d [--style STYLE]", "Decode escaped Unicode sequences back to UTF-8.")
+    push_op(mut out, c, "cobs", "COBS Encode", "", "", "Apply Consistent Overhead Byte Stuffing.")
+    push_op(mut out, c, "cobs", "COBS Decode", "-d", "-d", "Decode COBS-framed bytes.")
+    push_op(mut out, c, "hexcontent", "To Hex Content", "", "[--all]", "Format non-printable bytes in Snort hex content notation.")
+    push_op(mut out, c, "hexcontent", "From Hex Content", "-d", "-d", "Decode Snort hex content notation to bytes.")
+    push_op(mut out, c, "endian", "Swap endianness", "-w 4", "[-w N] [--pad]", "Reverse byte order within fixed-width words.")
+    push_op(mut out, c, "tlv", "Parse TLV", "", "[-t N] [-l N] [--le] [--json]", "Parse Tag-Length-Value binary records.")
+    push_op(mut out, c, "varint", "Encode Varint", "", "[--zigzag] [--raw]", "Encode unsigned/zigzag integers as LEB128 varints.")
+    push_op(mut out, c, "varint", "Decode Varint", "-d", "-d [--zigzag] [--raw]", "Decode LEB128 varints to integers.")
+    push_op(mut out, c, "proto", "Protobuf Decode", "", "[--hex] [--depth N] [--json]", "Decode raw Protocol Buffers wire format without schema.")
+    push_op(mut out, c, "protoenc", "Protobuf Encode", "", "", "Encode JSON field representation as Protobuf wire bytes.")
+    push_op(mut out, c, "float", "To Float", "", "[--f64] [--le]", "Encode IEEE 754 float values to raw bytes.")
+    push_op(mut out, c, "float", "From Float", "-d", "-d [--f64] [--le]", "Decode IEEE 754 float bytes to numbers.")
+    push_op(mut out, c, "caret", "Caret Notation", "", "", "Render ASCII control bytes using caret notation.")
+    push_op(mut out, c, "b64off", "Show Base64 offsets", "", "", "Highlight Base64 alignment offsets for a substring.")
+    push_op(mut out, c, "textenc", "Encode text", "", "[--enc utf8|utf16le|utf16be|latin1]", "Re-encode text into target character encoding.")
+    push_op(mut out, c, "textenc", "Decode text", "-d", "-d [--enc ENC] [-B]", "Decode bytes from character encoding or brute-force.")
+    push_op(mut out, c, "normuni", "Normalize Unicode", "", "", "Normalize Unicode text (NFC).")
+    push_op(mut out, c, "smart-ascii", "Convert to Smart ASCII", "", "", "Replace curly quotes, dashes, and ligatures with ASCII.")
+    push_op(mut out, c, "bcd", "To BCD", "", "[--unpacked] [--le] [--signed]", "Encode digits as Binary-Coded Decimal.")
+    push_op(mut out, c, "bcd", "From BCD", "-d", "-d [--unpacked] [--le] [--signed]", "Decode Binary-Coded Decimal bytes to digits.")
+    push_op(mut out, c, "braille", "To Braille", "", "", "Convert ASCII text to Unicode Braille patterns.")
+    push_op(mut out, c, "braille", "From Braille", "-d", "-d", "Convert Unicode Braille patterns back to text.")
+    push_op(mut out, c, "modhex", "To Modhex", "", "", "Encode bytes using Yubico Modhex alphabet.")
+    push_op(mut out, c, "modhex", "From Modhex", "-d", "-d", "Decode Yubico Modhex text to raw bytes.")
+    push_op(mut out, c, "rison", "To Rison", "", "", "Convert JSON to compact Rison format.")
+    push_op(mut out, c, "rison", "From Rison", "-d", "-d", "Convert Rison string back to JSON.")
+    push_op(mut out, c, "txt2int", "Text to Integer", "", "[--le] [--hex]", "Interpret raw bytes as a big-integer value.")
+    push_op(mut out, c, "txt2int", "Integer to Text", "-d", "-d [--le] [--hex]", "Convert a big-integer value back to bytes.")
+    push_op(mut out, c, "amf", "AMF Encode", "", "[--amf3]", "Encode JSON as Adobe Action Message Format.")
+    push_op(mut out, c, "amf", "AMF Decode", "-d", "-d [--amf3]", "Decode AMF0 / AMF3 bytes to JSON.")
+    push_op(mut out, c, "avro2json", "Avro to JSON", "", "", "Decode Apache Avro container data to JSON.")
+    push_op(mut out, c, "csv2json", "CSV to JSON", "", "[--tsv]", "Convert CSV rows with header into JSON array.")
+    push_op(mut out, c, "tsv2json", "TSV to JSON", "", "", "Convert TSV rows with header into JSON array.")
+    push_op(mut out, c, "json2csv", "JSON to CSV", "", "", "Convert JSON array of objects into CSV.")
+    push_op(mut out, c, "yaml2json", "YAML to JSON", "", "", "Convert YAML document to JSON.")
+    push_op(mut out, c, "json2yaml", "JSON to YAML", "", "", "Convert JSON document to YAML.")
+    push_op(mut out, c, "cbor2json", "CBOR to JSON", "", "", "Decode CBOR binary data to JSON.")
+    push_op(mut out, c, "cbor-enc", "JSON to CBOR", "", "", "Encode JSON document as CBOR binary.")
+    push_op(mut out, c, "msgpack2json", "MessagePack to JSON", "", "", "Decode MessagePack binary data to JSON.")
+    push_op(mut out, c, "msgpack-enc", "JSON to MessagePack", "", "", "Encode JSON document as MessagePack binary.")
+    push_op(mut out, c, "bson", "BSON to JSON", "", "", "Decode BSON document to JSON.")
+    push_op(mut out, c, "bson-enc", "JSON to BSON", "", "", "Encode JSON document as BSON binary.")
+    push_op(mut out, c, "php", "PHP Deserialize", "", "", "Deserialize PHP serialized values to JSON.")
+    push_op(mut out, c, "php-ser", "PHP Serialize", "", "", "Serialize JSON values into PHP serialize format.")
+    push_op(mut out, c, "md", "Markdown to HTML", "", "", "Render Markdown text as HTML.")
+    push_op(mut out, c, "to-table", "To Table", "-d ,", "[-d DELIM]", "Render delimited text as an ASCII table.")
+}
+
+priv fn add_encryption_ops(mut out: Vec<OpDef>) {
+    let c = "Encryption / Encoding"
+    push_op(mut out, c, "aes", "AES Encrypt", "-k 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf hex|utf8|b64] [--iv HEX] [--aad TEXT] [-m gcm|cbc|ctr|ecb|kw]", "Encrypt bytes with AES-128/256 (GCM default).")
+    push_op(mut out, c, "aes", "AES Decrypt", "-d -k 000102030405060708090a0b0c0d0e0f", "-d -k KEY [--kf hex|utf8|b64] [--iv HEX] [--aad TEXT] [-m MODE]", "Decrypt bytes with AES-128/256 (GCM default).")
+    push_op(mut out, c, "des", "DES Encrypt", "-k 0123456789abcdef", "-k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Encrypt bytes with legacy DES (8-byte key).")
+    push_op(mut out, c, "des", "DES Decrypt", "-d -k 0123456789abcdef", "-d -k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Decrypt bytes with legacy DES.")
+    push_op(mut out, c, "3des", "Triple DES Encrypt", "-k 0123456789abcdef0123456789abcdef0123456789abcdef", "-k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Encrypt bytes with 3DES (16- or 24-byte key).")
+    push_op(mut out, c, "3des", "Triple DES Decrypt", "-d -k 0123456789abcdef0123456789abcdef0123456789abcdef", "-d -k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Decrypt bytes with 3DES.")
+    push_op(mut out, c, "blowfish", "Blowfish Encrypt", "-k 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Encrypt bytes with Blowfish (4-56 byte key).")
+    push_op(mut out, c, "blowfish", "Blowfish Decrypt", "-d -k 000102030405060708090a0b0c0d0e0f", "-d -k KEY [--kf fmt] [--iv HEX] [--cbc] [--no-pad]", "Decrypt bytes with Blowfish.")
+    push_op(mut out, c, "rc4", "RC4", "-k 0102030405", "-k KEY [--kf hex|utf8|b64] [--drop N]", "Apply RC4 / RC4-drop[N] stream cipher (self-inverse).")
+    push_op(mut out, c, "chacha", "ChaCha20 Encrypt", "-k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --nonce 000000000000000000000000", "-k KEY [--kf fmt] [--nonce HEX] [--counter N] [--aead [--aad S]]", "Encrypt with ChaCha20 or ChaCha20-Poly1305.")
+    push_op(mut out, c, "chacha", "ChaCha20 Decrypt", "-d -k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --nonce 000000000000000000000000", "-d -k KEY [--kf fmt] [--nonce HEX] [--counter N] [--aead [--aad S]]", "Decrypt with ChaCha20 or ChaCha20-Poly1305.")
+    push_op(mut out, c, "salsa", "Salsa20 Encrypt", "-k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --nonce 0000000000000000", "-k KEY [--kf fmt] [--nonce HEX] [--counter N]", "Encrypt bytes with Salsa20 stream cipher.")
+    push_op(mut out, c, "salsa", "Salsa20 Decrypt", "-d -k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --nonce 0000000000000000", "-d -k KEY [--kf fmt] [--nonce HEX] [--counter N]", "Decrypt bytes with Salsa20 stream cipher.")
+    push_op(mut out, c, "xsalsa20", "XSalsa20", "-k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --nonce 000000000000000000000000000000000000000000000000", "-k KEY [--kf fmt] --nonce HEX", "XOR bytes with XSalsa20 stream (24-byte nonce).")
+    push_op(mut out, c, "ascon", "ASCON Encrypt", "-k 000102030405060708090a0b0c0d0e0f --iv 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf fmt] --iv NONCE [--aad AAD]", "Encrypt and authenticate with ASCON-128 AEAD.")
+    push_op(mut out, c, "ascon", "ASCON Decrypt", "-d -k 000102030405060708090a0b0c0d0e0f --iv 000102030405060708090a0b0c0d0e0f", "-d -k KEY [--kf fmt] --iv NONCE [--aad AAD]", "Verify and decrypt ASCON-128 AEAD ciphertext.")
+    push_op(mut out, c, "fernet", "Fernet Encrypt", "-k AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "-k KEY [--kf b64|hex|utf8] [--iv HEX] [--time TS]", "Encrypt bytes as a Fernet token (32-byte key).")
+    push_op(mut out, c, "fernet", "Fernet Decrypt", "-d -k AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "-d -k KEY [--kf b64|hex|utf8]", "Verify and decrypt a Fernet token.")
+    push_op(mut out, c, "tea", "TEA", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--kf fmt]", "Tiny Encryption Algorithm block cipher.")
+    push_op(mut out, c, "xtea", "XTEA", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--kf fmt]", "Extended TEA block cipher.")
+    push_op(mut out, c, "xxtea", "XXTEA", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--kf fmt]", "Corrected Block TEA cipher.")
+    push_op(mut out, c, "cs2", "CipherSaber-2", "-k secret --kf utf8", "[-d] -k KEY [--kf fmt] [--iv HEX] [--rounds N]", "CipherSaber-2 RC4-based cipher.")
+    push_op(mut out, c, "gost", "GOST 28147", "-k 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "[-d] -k KEY [--iv HEX] [--cbc] [--no-pad]", "GOST 28147-89 block cipher.")
+    push_op(mut out, c, "present", "PRESENT", "-k 00010203040506070809", "[-d] -k KEY [--iv HEX] [--cbc] [--no-pad]", "Lightweight PRESENT block cipher.")
+    push_op(mut out, c, "rabbit", "Rabbit Stream Cipher", "-k 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf fmt] [--iv HEX]", "Rabbit stream cipher (self-inverse).")
+    push_op(mut out, c, "rc2", "RC2", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--iv HEX] [--cbc] [--eff-bits N]", "RC2 legacy block cipher.")
+    push_op(mut out, c, "rc6", "RC6", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--iv HEX] [--cbc] [--no-pad]", "RC6 block cipher.")
+    push_op(mut out, c, "sm4", "SM4", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--iv HEX] [--cbc] [--no-pad]", "SM4 block cipher.")
+    push_op(mut out, c, "twofish", "Twofish", "-k 000102030405060708090a0b0c0d0e0f", "[-d] -k KEY [--iv HEX] [--cbc] [--no-pad]", "Twofish block cipher.")
+    push_op(mut out, c, "kdf", "Derive PBKDF2 Key", "pbkdf2 -s salt --len 32", "[pbkdf2|hkdf|evp] [--algo A] [-s SALT] [-c N] [--len N]", "Derive key material using PBKDF2.")
+    push_op(mut out, c, "hkdf", "Derive HKDF Key", "-s salt --len 32", "[--algo A] [-s SALT] [--info S] [--len N]", "Derive key material using HKDF.")
+    push_op(mut out, c, "evp", "EVP BytesToKey", "-s salt --len 32", "[--algo A] [-s SALT] [-c N] [--len N] [--iv-len N]", "OpenSSL-compatible EVP_BytesToKey derivation.")
+    push_op(mut out, c, "bcrypt", "Bcrypt Hash", "--cost 10", "[--cost N] [--salt S]", "Hash a password using bcrypt.")
+    push_op(mut out, c, "bcrypt-cmp", "Bcrypt Compare", "-p password", "-p PW", "Verify a password against a bcrypt hash.")
+    push_op(mut out, c, "scrypt", "Scrypt KDF", "-s salt", "--salt S [--n N] [--r R] [--p P] [--len L]", "Derive key using scrypt memory-hard KDF.")
+    push_op(mut out, c, "argon2", "Argon2 KDF", "-s saltsalt", "--salt S [--variant id|i|d] [--mem K] [--iter T] [--par P]", "Derive key using Argon2 KDF.")
+    push_op(mut out, c, "argon2-cmp", "Argon2 Compare", "-p password", "-p PW", "Verify a password against an Argon2 hash.")
+}
+
+priv fn add_classic_cipher_ops(mut out: Vec<OpDef>) {
+    let c = "Encryption / Encoding"
+    push_op(mut out, c, "rot", "ROT13", "-n 13", "[-d] [-n N] [--byte|--rol|--ror] [--all]", "Rotate ASCII letters, bytes, or bits.")
+    push_op(mut out, c, "rot", "ROT Reverse", "-d -n 13", "-d [-n N] [--byte|--rol|--ror]", "Reverse letter, byte, or bit rotation.")
+    push_op(mut out, c, "rot13-brute", "ROT13 Brute Force", "--top 10", "[--top N]", "Score all Caesar/ROT shifts by English frequency.")
+    push_op(mut out, c, "rot47", "ROT47", "", "[-B] [--top N]", "Rotate printable ASCII characters by 47.")
+    push_op(mut out, c, "rot8000", "ROT8000", "", "", "Symmetric Unicode BMP character rotation.")
+    push_op(mut out, c, "ror13", "ROR13 API Hash", "", "[--utf16] [--upper]", "Compute Windows shellcode ROR13 hash.")
+    push_op(mut out, c, "vig", "Vigenère Encode", "-k KEY", "-k KEY | -B [--max-len N]", "Encrypt text with Vigenère cipher.")
+    push_op(mut out, c, "vig", "Vigenère Decode", "-d -k KEY", "-d -k KEY | -B [--max-len N]", "Decrypt or brute-force Vigenère ciphertext.")
+    push_op(mut out, c, "atbash", "Atbash Cipher", "", "", "Mirror alphabet letters A-Z <-> Z-A.")
+    push_op(mut out, c, "a1z26", "A1Z26 Encode", "", "", "Map letters A-Z to numbers 1-26.")
+    push_op(mut out, c, "a1z26", "A1Z26 Decode", "-d", "-d", "Map numbers 1-26 back to letters.")
+    push_op(mut out, c, "affine", "Affine Cipher Encode", "-a 5 -b 8", "-a A -b B", "Encrypt text with affine linear cipher.")
+    push_op(mut out, c, "affine", "Affine Cipher Decode", "-d -a 5 -b 8", "-d -a A -b B", "Decrypt affine cipher text.")
+    push_op(mut out, c, "bacon", "Bacon Cipher Encode", "", "[--26] [--chars AB]", "Encode letters using Baconian 5-bit cipher.")
+    push_op(mut out, c, "bacon", "Bacon Cipher Decode", "-d", "-d [--26] [--chars AB]", "Decode Baconian cipher text.")
+    push_op(mut out, c, "bifid", "Bifid Cipher", "", "[-d] [-k K] [--period N]", "Polybius-square fractionating Bifid cipher.")
+    push_op(mut out, c, "caesar-box", "Caesar Box Cipher", "-n 3", "[-d] [-n H]", "Transpose text through a rectangular Caesar box.")
+    push_op(mut out, c, "morse", "To Morse Code", "", "", "Encode text as Morse code dots and dashes.")
+    push_op(mut out, c, "morse", "From Morse Code", "-d", "-d", "Decode Morse code back to text.")
+    push_op(mut out, c, "railfence", "Rail Fence Encode", "-n 3", "-n RAILS", "Encode text using Rail Fence transposition.")
+    push_op(mut out, c, "railfence", "Rail Fence Decode", "-d -n 3", "-d -n RAILS", "Decode Rail Fence transposition text.")
+    push_op(mut out, c, "substitute", "Substitute Cipher", "--plain abcdefghijklmnopqrstuvwxyz --cipher zyxwvutsrqponmlkjihgfedcba", "--plain A --cipher B [-d]", "Apply arbitrary monoalphabetic substitution.")
+    push_op(mut out, c, "cetacean", "Cetacean Cipher", "", "[-d]", "Encode or decode playful whale-sound binary cipher.")
+    push_op(mut out, c, "ls47", "LS47 Cipher", "-k secret", "[-d] -k KEY", "LS47 authenticated stream cipher.")
+    push_op(mut out, c, "ctx1", "CTX1 Decode", "-d", "[-d]", "Decode/encode Citrix CTX1 obfuscated passwords.")
+    push_op(mut out, c, "flask", "Flask Session Decode", "", "", "Decode signed Flask cookie payload (no secret required).")
+    push_op(mut out, c, "vbe", "Decode VBE / JSE", "", "", "Decode Microsoft VBScript/JScript encoded files.")
+    push_op(mut out, c, "jwt", "JWT Decode", "", "[--json]", "Decode JWT header and payload (decode only).")
+    push_op(mut out, c, "totp", "Generate TOTP", "", "[--time TS] [--period 30] [--digits 6]", "Compute RFC 6238 TOTP code from secret.")
+    push_op(mut out, c, "hotp", "Generate HOTP", "--counter 0", "--counter N [--digits 6]", "Compute RFC 4226 HOTP code from secret.")
+    push_op(mut out, c, "prng", "Pseudo-Random Bytes", "--len 32", "[--len N] [--fmt hex|raw|b64]", "Generate deterministic/PRNG random bytes.")
+}
+
+priv fn add_public_key_ops(mut out: Vec<OpDef>) {
+    let c = "Public Key"
+    push_op(mut out, c, "pem", "PEM Encode / Decode", "", "[-d --label TYPE] [--hex]", "Unwrap PEM to DER or wrap DER in PEM armor.")
+    push_op(mut out, c, "asn1", "Parse ASN.1 / DER", "", "[--hex] [--depth N]", "Dump ASN.1 / DER TLV structure tree.")
+    push_op(mut out, c, "x509", "Parse X.509 Certificate", "", "[--json]", "Inspect X.509 certificate metadata and extensions.")
+    push_op(mut out, c, "x509-bundle", "Parse X.509 Bundle", "", "[--json]", "Inspect multiple PEM certificates in a bundle.")
+    push_op(mut out, c, "pubkey", "Public Key from Cert", "", "", "Extract public key from an X.509 certificate.")
+    push_op(mut out, c, "ssh-key", "Parse SSH Key", "", "", "Inspect OpenSSH public key fields and fingerprint.")
+    push_op(mut out, c, "csr", "Parse CSR", "", "", "Inspect PKCS#10 certificate signing request.")
+    push_op(mut out, c, "crl", "Parse CRL", "", "", "Inspect X.509 certificate revocation list.")
+    push_op(mut out, c, "jwk", "JWK / PEM Convert", "", "[-d | --pem]", "Convert between JWK JSON and PEM key representations.")
+    push_op(mut out, c, "oid", "OID Encode / Decode", "", "[-d]", "Convert dotted OIDs to DER bytes or vice versa.")
+    push_op(mut out, c, "pgp-key", "Parse PGP Key", "", "", "Inspect OpenPGP packet key metadata.")
+    push_op(mut out, c, "pub-from-priv", "Public from Private Key", "", "", "Derive public key from private key material.")
+    push_op(mut out, c, "rsa-keygen", "RSA Generate Keypair", "--bits 512", "[--bits N]", "Generate an RSA keypair for testing.")
+    push_op(mut out, c, "rsa", "RSA Encrypt / Decrypt", "", "[-d] -k PEM [--raw]", "Encrypt or decrypt using an RSA key.")
+    push_op(mut out, c, "ecdsa-keygen", "ECDSA Generate Keypair", "", "", "Generate an ECDSA P-256 keypair.")
+    push_op(mut out, c, "ecdsa-sig", "ECDSA Signature Convert", "--to der", "[--to der|raw]", "Convert ECDSA signature between raw r||s and DER.")
+}
+
+priv fn add_arith_logic_ops(mut out: Vec<OpDef>) {
+    let c = "Arithmetic / Logic"
+    push_op(mut out, c, "xor", "XOR", "-k 42", "-k KEY [--kf hex|utf8|b64] [--null]", "Repeating-key XOR across input bytes.")
+    push_op(mut out, c, "xor", "XOR Brute Force", "-B --top 5", "-B [--key-len N] [--top N] [--crib STR] [--raw|--json]", "Recover single- or multi-byte XOR key via frequency scoring.")
+    push_op(mut out, c, "and", "AND", "-k ff", "-k KEY [--kf hex|utf8|b64]", "Bitwise AND input bytes with repeating key.")
+    push_op(mut out, c, "or", "OR", "-k 0f", "-k KEY [--kf hex|utf8|b64]", "Bitwise OR input bytes with repeating key.")
+    push_op(mut out, c, "not", "NOT", "", "", "Bitwise invert every input byte.")
+    push_op(mut out, c, "shl", "Bit shift left", "-n 1", "[-n N]", "Shift every byte left by N bits.")
+    push_op(mut out, c, "shr", "Bit shift right", "-n 1", "[-n N]", "Shift every byte right by N bits.")
+    push_op(mut out, c, "sum", "Sum", "", "", "Sum delimited numeric values.")
+    push_op(mut out, c, "sub", "Subtract", "", "", "Subtract delimited numeric values left-to-right.")
+    push_op(mut out, c, "mul", "Multiply", "", "", "Multiply delimited numeric values.")
+    push_op(mut out, c, "div", "Divide", "", "", "Divide delimited numeric values left-to-right.")
+    push_op(mut out, c, "mod", "Modulo", "", "", "Compute remainder across delimited integers.")
+    push_op(mut out, c, "mean", "Mean", "", "", "Compute arithmetic mean of numbers.")
+    push_op(mut out, c, "median", "Median", "", "", "Compute median of numbers.")
+    push_op(mut out, c, "stddev", "Standard Deviation", "", "", "Compute standard deviation of numbers.")
+    push_op(mut out, c, "union", "Set Union", "", "[--other S]", "Compute union of two sets.")
+    push_op(mut out, c, "intersect", "Set Intersection", "", "[--other S]", "Compute intersection of two sets.")
+    push_op(mut out, c, "set-diff", "Set Difference", "", "[--other S]", "Compute set difference A \\ B.")
+    push_op(mut out, c, "symdiff", "Symmetric Difference", "", "[--other S]", "Compute symmetric difference of two sets.")
+    push_op(mut out, c, "cartesian", "Cartesian Product", "", "[--other S] [--sep ,]", "Compute Cartesian product of two lists.")
+    push_op(mut out, c, "powerset", "Power Set", "", "[--sep ,]", "Enumerate all subsets of input items.")
+    push_op(mut out, c, "egcd", "Extended GCD", "", "", "Compute extended greatest common divisor.")
+    push_op(mut out, c, "modinv", "Modular Inverse", "--mod 17", "--mod M", "Compute modular multiplicative inverse.")
+    push_op(mut out, c, "modpow", "Modular Exponentiation", "--exp 3 --mod 17", "--exp E --mod M", "Compute a^e mod m using big integers.")
+    push_op(mut out, c, "rand-prime", "Random Prime", "--bits 64", "[--bits N] [--hex]", "Generate a probable prime number.")
+    push_op(mut out, c, "rand-int", "Random Integer", "--min 0 --max 100", "[--min A] [--max B] [--count N]", "Generate random integer(s) in range.")
+}
+
+priv fn add_networking_ops(mut out: Vec<OpDef>) {
+    let c = "Networking"
+    push_op(mut out, c, "url", "URL Encode", "", "[--form] [--parse|--puny] [--json]", "Percent-encode text, parse URLs, or convert punycode.")
+    push_op(mut out, c, "url", "URL Decode", "-d", "-d [--form] [--puny]", "Decode percent-encoded URL strings.")
+    push_op(mut out, c, "defang", "Defang URL", "", "", "Defang URLs, domains, and IPs for safe sharing.")
+    push_op(mut out, c, "defang", "Refang URL", "-d", "-d", "Restore defanged hxxp / [.] indicators.")
+    push_op(mut out, c, "ip", "Parse IP / CIDR", "", "[--contains IP] [--json]", "Inspect IPv4/IPv6 CIDR blocks and membership.")
+    push_op(mut out, c, "ipgroup", "Group IP addresses", "-p 24", "[-p PREFIX]", "Group IPv4 addresses by CIDR subnet prefix.")
+    push_op(mut out, c, "ipv6trans", "IPv6 Transition", "", "", "Inspect IPv4-mapped, 6to4, and Teredo IPv6 addresses.")
+    push_op(mut out, c, "mac", "Format MAC address", "", "[-s colon|dash|dot|none]", "Normalize and reformat MAC addresses.")
+    push_op(mut out, c, "netbios", "NetBIOS Decode", "-d", "[-d]", "Decode or encode NetBIOS half-ASCII names.")
+    push_op(mut out, c, "ua", "Parse User Agent", "", "", "Extract browser, OS, and engine info from User-Agent.")
+    push_op(mut out, c, "mime", "MIME Decode", "", "", "Parse MIME multipart email headers and parts.")
+    push_op(mut out, c, "strip-http", "Strip HTTP headers", "", "", "Strip HTTP header block leaving response/request body.")
+    push_op(mut out, c, "dechunk", "HTTP Dechunk", "", "", "Decode HTTP Transfer-Encoding: chunked body.")
+    push_op(mut out, c, "eth", "Parse Ethernet frame", "", "", "Parse Ethernet II header fields.")
+    push_op(mut out, c, "ipv4", "Parse IPv4 header", "", "", "Parse IPv4 header fields.")
+    push_op(mut out, c, "strip-ipv4", "Strip IPv4 header", "", "", "Strip IPv4 header leaving L4 payload.")
+    push_op(mut out, c, "tcp", "Parse TCP header", "", "", "Parse TCP header ports, sequence, and flags.")
+    push_op(mut out, c, "strip-tcp", "Strip TCP header", "", "", "Strip TCP header leaving application payload.")
+    push_op(mut out, c, "udp", "Parse UDP header", "", "", "Parse UDP header ports, length, and checksum.")
+    push_op(mut out, c, "strip-udp", "Strip UDP header", "", "", "Strip UDP header leaving application payload.")
+    push_op(mut out, c, "tls", "Parse TLS record", "", "", "Parse TLS record and ClientHello/ServerHello fields.")
+    push_op(mut out, c, "ja3", "JA3 Fingerprint", "", "", "Compute JA3 TLS client fingerprint.")
+    push_op(mut out, c, "ja3s", "JA3S Fingerprint", "", "", "Compute JA3S TLS server fingerprint.")
+    push_op(mut out, c, "ja4", "JA4 Fingerprint", "", "", "Compute JA4 TLS client fingerprint.")
+    push_op(mut out, c, "ja4s", "JA4S Fingerprint", "", "", "Compute JA4S TLS server fingerprint.")
+    push_op(mut out, c, "hassh", "HASSH Client", "", "", "Compute SSH client HASSH fingerprint.")
+    push_op(mut out, c, "hassh-s", "HASSH Server", "", "", "Compute SSH server HASSH-S fingerprint.")
+}
+
+priv fn add_language_ops(mut out: Vec<OpDef>) {
+    let c = "Language"
+    push_op(mut out, c, "leet", "To Leet Speak", "--level 1", "[--level 1..3]", "Convert ASCII text into leetspeak.")
+    push_op(mut out, c, "nato", "To NATO Phonetic", "", "", "Spell out text using NATO phonetic alphabet.")
+    push_op(mut out, c, "nato", "From NATO Phonetic", "-d", "-d", "Convert NATO phonetic words back to characters.")
+    push_op(mut out, c, "unaccent", "Remove Diacritics", "", "", "Strip accents and diacritical marks.")
+    push_op(mut out, c, "uni-fmt", "Unicode Style Format", "--style bold", "[--style bold|italic|mono|fullwidth|circled|fraktur|script|strike]", "Style ASCII text using Unicode math/symbol blocks.")
+}
+
+priv fn add_utils_ops(mut out: Vec<OpDef>) {
+    let c = "Utils"
+    push_op(mut out, c, "take", "Take bytes", "-n 16", "[--start OFF] [-n COUNT]", "Keep a slice of bytes from input.")
+    push_op(mut out, c, "drop", "Drop bytes", "-n 4", "[--start OFF] [-n COUNT]", "Remove a slice of bytes from input.")
+    push_op(mut out, c, "take-nth", "Take every Nth byte", "--step 2", "[--start OFF] [--step N]", "Select every Nth byte from input.")
+    push_op(mut out, c, "drop-nth", "Drop every Nth byte", "--step 2", "[--start OFF] [--step N]", "Drop every Nth byte from input.")
+    push_op(mut out, c, "strip-nulls", "Remove null bytes", "", "", "Strip all 0x00 bytes from input.")
+    push_op(mut out, c, "rev", "Reverse", "", "[--lines]", "Reverse bytes (or line order with --lines).")
+    push_op(mut out, c, "replace", "Find / Replace", "'foo' 'bar'", "[-E] FIND WITH", "Replace literal or regex matches.")
+    push_op(mut out, c, "count", "Count occurrences", "'a'", "[-E] PATTERN", "Count literal or regex occurrences.")
+    push_op(mut out, c, "hamming", "Hamming Distance", "", "--other TEXT", "Compute bit/byte Hamming distance.")
+    push_op(mut out, c, "levenshtein", "Levenshtein Distance", "", "--other TEXT", "Compute edit distance between strings.")
+    push_op(mut out, c, "offsets", "Find offsets", "", "--other NEEDLE", "Report byte offsets of a needle.")
+    push_op(mut out, c, "strip-ansi", "Strip ANSI escapes", "", "", "Remove ANSI color and cursor escape sequences.")
+    push_op(mut out, c, "strip-html", "Strip HTML tags", "", "", "Remove HTML markup tags.")
+    push_op(mut out, c, "html2text", "HTML to Text", "", "", "Strip HTML tags and decode HTML entities.")
+    push_op(mut out, c, "altcaps", "Alternating Caps", "", "", "Alternate letter casing across input text.")
+    push_op(mut out, c, "swapcase", "Swap Case", "", "", "Flip uppercase and lowercase ASCII letters.")
+    push_op(mut out, c, "all-casings", "All Casings", "--max 64", "[--max N]", "Enumerate casing combinations up to limit.")
+    push_op(mut out, c, "alpha-range", "Alphabet Range", "", "[--sep S]", "Expand character range like a-z.")
+    push_op(mut out, c, "pad-lines", "Pad Lines", "--len 80", "[--len N] [--char C] [--right]", "Pad each line to target width.")
+    push_op(mut out, c, "filetree", "File Tree", "", "", "Render slash-delimited paths as an indented tree.")
+    push_op(mut out, c, "fuzzy", "Fuzzy Filter", "hello", "QUERY [--top N]", "Rank lines by fuzzy similarity to query.")
+    push_op(mut out, c, "ci-regex", "Case-Insensitive Regex", "", "[-d]", "Convert literal text into case-insensitive regex.")
+    push_op(mut out, c, "coords", "Convert Coordinates", "--to dd", "[--to dd|ddm|dms]", "Convert geographic coordinates between DD/DDM/DMS.")
+    push_op(mut out, c, "unit-data", "Convert Data Size", "--from B --to KiB", "--from U --to U", "Convert byte/bit storage units.")
+    push_op(mut out, c, "unit-dist", "Convert Distance", "--from m --to km", "--from U --to U", "Convert length and distance units.")
+    push_op(mut out, c, "unit-area", "Convert Area", "--from m2 --to km2", "--from U --to U", "Convert area units.")
+    push_op(mut out, c, "unit-mass", "Convert Mass", "--from kg --to lb", "--from U --to U", "Convert weight and mass units.")
+    push_op(mut out, c, "unit-speed", "Convert Speed", "--from m/s --to km/h", "--from U --to U", "Convert speed and velocity units.")
+    push_op(mut out, c, "add-ln", "Add line numbers", "", "[--start N] [--sep S] [--width W]", "Prefix each line with a line number.")
+    push_op(mut out, c, "rm-ln", "Remove line numbers", "", "", "Strip leading line number prefixes.")
+    push_op(mut out, c, "rm-ws", "Remove whitespace", "", "[--spaces|--tabs|--cr|--lf]", "Remove selected or all whitespace characters.")
+    push_op(mut out, c, "diff", "Diff", "", "--other TEXT", "Show line diff against another text.")
+    push_op(mut out, c, "filter", "Filter lines", "'http'", "PAT [--invert] [--icase] [--literal]", "Keep or drop lines matching a pattern.")
+    push_op(mut out, c, "head", "Head", "-n 10", "[-n N] [--bytes]", "Keep the first N lines or bytes.")
+    push_op(mut out, c, "tail", "Tail", "-n 10", "[-n N] [--bytes]", "Keep the last N lines or bytes.")
+    push_op(mut out, c, "sort", "Sort", "", "[--rev] [--num] [--icase]", "Sort lines lexicographically or numerically.")
+    push_op(mut out, c, "split", "Split", "-d ,", "[-d DELIM] [--join SEP]", "Split on delimiter and join with separator.")
+    push_op(mut out, c, "uniq", "Unique", "", "[--count] [--icase]", "Deduplicate lines with optional counts.")
+    push_op(mut out, c, "shuffle", "Shuffle", "", "", "Shuffle lines randomly.")
+    push_op(mut out, c, "sleep", "Sleep", "--ms 100", "--ms N", "Pause pipeline execution for N milliseconds.")
+    push_op(mut out, c, "lower", "To Lower case", "", "", "Convert ASCII letters to lowercase.")
+    push_op(mut out, c, "upper", "To Upper case", "", "", "Convert ASCII letters to uppercase.")
+    push_op(mut out, c, "wrap", "Wrap lines", "-w 76", "[-w WIDTH]", "Hard-wrap lines at fixed column width.")
+}
+
+priv fn add_datetime_ops(mut out: Vec<OpDef>) {
+    let c = "Date / Time"
+    push_op(mut out, c, "time", "Parse Timestamp", "", "[-u auto|s|ms|us|ns|filetime]", "Convert Unix/FILETIME epochs or ISO dates.")
+    push_op(mut out, c, "dates", "Date Delta", "", "[--delta OTHER]", "Compute difference between two timestamps.")
+    push_op(mut out, c, "tfmt", "Format Timestamp", "iso", "[-f iso|rfc2822|unix|date]", "Reformat a timestamp into a standard format.")
+    push_op(mut out, c, "now", "Current Time", "--unit rfc3339", "[--unit rfc3339|s|ms|us|ns|filetime]", "Output the current wall-clock timestamp.")
+    push_op(mut out, c, "parse-time", "Parse DateTime Format", "--fmt '%Y-%m-%d %H:%M:%S'", "--fmt STRFTIME", "Parse custom formatted datetime strings.")
+    push_op(mut out, c, "to-filetime", "Unix to FILETIME", "", "", "Convert Unix timestamp to Windows FILETIME ticks.")
+}
+
+priv fn add_extractor_ops(mut out: Vec<OpDef>) {
+    let c = "Extractors"
+    push_op(mut out, c, "regex", "Regular expression", "'[a-z]+'", "PAT [--icase] [-m] [--dotall] [-w] [--caps|--spans|--count|--json]", "Find and extract regex matches or captures.")
+    push_op(mut out, c, "extract", "Extract IOCs", "", "[ips|urls|domains|emails|hashes|macs|paths|all] [-u] [--count] [--defang] [--json]", "Extract IPs, URLs, domains, emails, hashes, MACs, and paths.")
+    push_op(mut out, c, "strings", "Strings", "-n 4", "[-n MIN] [--enc ascii|utf16le|utf16be|all] [--offsets] [--null]", "Extract printable ASCII and UTF-16 strings.")
+    push_op(mut out, c, "jpath", "JSON Path", "'$$.name'", "EXPR", "Query JSON input with a JSONPath expression.")
+    push_op(mut out, c, "jq", "JQ Query", "'.'", "[EXPR]", "Filter and transform JSON using jq-style path queries.")
+    push_op(mut out, c, "jsonata", "JSONata Query", "'$$.name'", "EXPR", "Evaluate JSONata query/aggregation on JSON input.")
+    push_op(mut out, c, "css-sel", "CSS Selector", "a --attr href", "SELECTOR [--attr NAME]", "Select HTML elements or attribute values.")
+    push_op(mut out, c, "xpath", "XPath", "//item", "EXPR", "Evaluate XPath expression on XML input.")
+    push_op(mut out, c, "rake", "Keyword Extract (RAKE)", "--top 10", "[--top N]", "Extract ranked keywords using RAKE algorithm.")
+    push_op(mut out, c, "template", "Template Expand", "'item={0}'", "TMPL [--delim ,]", "Format delimited rows using a template string.")
+    push_op(mut out, c, "audio-meta", "Audio Metadata", "", "", "Inspect WAV/MP3/FLAC/OGG audio header metadata.")
+}
+
+priv fn add_compression_ops(mut out: Vec<OpDef>) {
+    let c = "Compression"
+    push_op(mut out, c, "zlib", "Zlib Compress", "", "[-m zlib|gzip|raw]", "Compress bytes using DEFLATE / zlib / gzip.")
+    push_op(mut out, c, "zlib", "Zlib Decompress", "-d", "-d [-m zlib|gzip|raw]", "Decompress zlib, gzip, or raw DEFLATE stream.")
+    push_op(mut out, c, "gzip", "Gzip Compress", "", "", "Compress bytes as a gzip stream.")
+    push_op(mut out, c, "zlib", "Gunzip", "-d -m gzip", "-d -m gzip", "Decompress a gzip stream.")
+    push_op(mut out, c, "deflate", "Raw Deflate", "", "", "Compress bytes using raw DEFLATE.")
+    push_op(mut out, c, "inflate", "Zlib Inflate", "-d", "-d [-m zlib|gzip|raw]", "Inflate zlib/DEFLATE compressed stream.")
+    push_op(mut out, c, "bzip2", "Bzip2 Compress", "-c", "-c", "Compress bytes into BZh stream.")
+    push_op(mut out, c, "bzip2", "Bzip2 Decompress", "", "", "Decompress BZh1..BZh9 bzip2 stream.")
+    push_op(mut out, c, "lz4", "LZ4 Compress", "-c", "-c [--block]", "Compress bytes with LZ4 frame or block format.")
+    push_op(mut out, c, "lz4", "LZ4 Decompress", "-d", "-d [--block]", "Decompress LZ4 frame or block data.")
+    push_op(mut out, c, "xz", "XZ Compress", "-c", "-c", "Compress bytes with XZ / LZMA2.")
+    push_op(mut out, c, "xz", "XZ Decompress", "-d", "-d", "Decompress XZ / LZMA2 stream.")
+    push_op(mut out, c, "lzma-enc", "LZMA Compress", "", "", "Compress bytes with standalone LZMA.")
+    push_op(mut out, c, "lznt1", "LZNT1 Decompress", "", "", "Decompress Windows LZNT1 buffer.")
+    push_op(mut out, c, "xpress", "Xpress Decompress", "", "[--huff [--size N]]", "Decompress Windows Xpress / Xpress Huffman data.")
+    push_op(mut out, c, "lzstring", "LZString Decompress", "", "[--b64]", "Decompress LZ-String payload.")
+    push_op(mut out, c, "lzstring-enc", "LZString Compress", "", "[--b64]", "Compress text using LZ-String.")
+    push_op(mut out, c, "tar", "Tar List / Extract", "", "[-x PATH | --idx N] [--json]", "List or extract entries from a tar archive.")
+    push_op(mut out, c, "tar", "Tar Create", "-c --name data.bin", "-c --name PATH", "Wrap input bytes into a single-entry tar archive.")
+    push_op(mut out, c, "zip", "Zip List / Extract", "", "[-x PATH | --idx N] [--json]", "List or extract entries from a zip archive.")
+    push_op(mut out, c, "zip", "Zip Create", "-c --name data.bin", "-c --name PATH [--store]", "Wrap input bytes into a single-entry zip archive.")
+}
+
+priv fn add_hashing_ops(mut out: Vec<OpDef>) {
+    let c = "Hashing"
+    push_op(mut out, c, "hash", "Hash (SHA-256 / All)", "sha256", "[ALGO|all] [-u] [-k KEY [--kf fmt]] [--len N] [--id]", "Compute cryptographic hash, HMAC, or non-crypto checksum.")
+    push_op(mut out, c, "hash", "All Hashes", "all", "all [-u]", "Compute every built-in hash digest at once.")
+    push_op(mut out, c, "hash", "Analyse hash", "--id", "--id", "Identify candidate algorithms for a hash string.")
+    push_op(mut out, c, "keccak", "Keccak-256", "", "", "Compute Ethereum-style Keccak-256 digest.")
+    push_op(mut out, c, "md2", "MD2", "", "", "Compute legacy MD2 digest.")
+    push_op(mut out, c, "md4", "MD4", "", "", "Compute legacy MD4 digest.")
+    push_op(mut out, c, "md6", "MD6", "", "", "Compute MD6 digest.")
+    push_op(mut out, c, "nt", "NT Hash / NTLM", "", "", "Compute Windows NT (MD4 over UTF-16LE) hash.")
+    push_op(mut out, c, "lmhash", "LM Hash", "", "", "Compute legacy LAN Manager password hash.")
+    push_op(mut out, c, "ripemd160", "RIPEMD-160", "", "", "Compute RIPEMD-160 digest.")
+    push_op(mut out, c, "sha0", "SHA-0", "", "", "Compute legacy SHA-0 digest.")
+    push_op(mut out, c, "sha224", "SHA-224", "", "", "Compute SHA-224 digest.")
+    push_op(mut out, c, "sha512-224", "SHA-512/224", "", "", "Compute truncated SHA-512/224 digest.")
+    push_op(mut out, c, "sha512-256", "SHA-512/256", "", "", "Compute truncated SHA-512/256 digest.")
+    push_op(mut out, c, "has160", "HAS-160", "", "", "Compute HAS-160 digest.")
+    push_op(mut out, c, "sm3", "SM3", "", "", "Compute SM3 cryptographic hash.")
+    push_op(mut out, c, "streebog", "Streebog", "", "", "Compute GOST R 34.11-2012 Streebog digest.")
+    push_op(mut out, c, "gost-hash", "GOST Hash", "", "", "Compute legacy GOST R 34.11-94 hash.")
+    push_op(mut out, c, "whirlpool", "Whirlpool", "", "", "Compute 512-bit Whirlpool digest.")
+    push_op(mut out, c, "snefru128", "Snefru-128", "", "", "Compute Snefru-128 digest.")
+    push_op(mut out, c, "snefru256", "Snefru-256", "", "", "Compute Snefru-256 digest.")
+    push_op(mut out, c, "ascon-hash", "ASCON-Hash", "", "", "Compute ASCON lightweight hash digest.")
+    push_op(mut out, c, "ascon-mac", "ASCON-MAC", "-k 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf fmt]", "Compute ASCON-PRF / MAC tag.")
+    push_op(mut out, c, "cmac", "AES-CMAC", "-k 000102030405060708090a0b0c0d0e0f", "-k KEY [--kf fmt]", "Compute RFC 4493 AES-CMAC tag.")
+    push_op(mut out, c, "hmac-ext", "HMAC (Extended)", "--alg md5 -k secret --kf utf8", "--alg NAME -k KEY [--kf fmt]", "Compute HMAC for extended hash algorithms.")
+    push_op(mut out, c, "murmur3", "MurmurHash3", "--seed 0", "[--seed N]", "Compute MurmurHash3 32-bit hash.")
+    push_op(mut out, c, "crc", "CRC Checksum", "--alg crc32", "[--alg NAME]", "Compute CRC checksum variant.")
+    push_op(mut out, c, "fletcher8", "Fletcher-8", "", "", "Compute Fletcher-8 checksum.")
+    push_op(mut out, c, "fletcher16", "Fletcher-16", "", "", "Compute Fletcher-16 checksum.")
+    push_op(mut out, c, "fletcher32", "Fletcher-32", "", "", "Compute Fletcher-32 checksum.")
+    push_op(mut out, c, "fletcher64", "Fletcher-64", "", "", "Compute Fletcher-64 checksum.")
+    push_op(mut out, c, "checksums", "All Checksums", "", "", "Compute all CRC, Fletcher, Adler, and XOR checksums.")
+    push_op(mut out, c, "parity", "Parity Bit", "", "[--odd]", "Compute even or odd parity bits.")
+    push_op(mut out, c, "luhn", "Luhn Checksum", "", "", "Validate/compute Luhn check digit.")
+    push_op(mut out, c, "tcpck", "TCP / IP Checksum", "", "", "Compute RFC 1071 ones-complement checksum.")
+    push_op(mut out, c, "xorck", "XOR Checksum", "", "", "Compute single-byte XOR checksum.")
+    push_op(mut out, c, "ssdeep", "SSDEEP", "", "", "Compute context-triggered piecewise fuzzy hash.")
+    push_op(mut out, c, "ssdeep-cmp", "Compare SSDEEP", "", "--other HASH", "Compute similarity score between two SSDEEP hashes.")
+    push_op(mut out, c, "ctph", "CTPH", "", "", "Compute CTPH fuzzy hash.")
+    push_op(mut out, c, "ctph-cmp", "Compare CTPH", "", "--other HASH", "Compare two CTPH fuzzy hashes.")
+    push_op(mut out, c, "bcrypt-parse", "Parse Bcrypt Hash", "", "", "Inspect version, cost, salt, and digest fields of bcrypt.")
+}
+
+priv fn add_code_tidy_ops(mut out: Vec<OpDef>) {
+    let c = "Code tidy"
+    push_op(mut out, c, "json", "JSON Format", "", "[--indent N]", "Pretty-print and validate JSON.")
+    push_op(mut out, c, "json", "JSON Minify", "-m", "-m", "Remove insignificant whitespace from JSON.")
+    push_op(mut out, c, "xmlfmt", "XML Beautify", "", "", "Pretty-print XML with indentation.")
+    push_op(mut out, c, "xml-min", "XML Minify", "", "", "Minify XML by removing formatting whitespace.")
+    push_op(mut out, c, "jsfmt", "JavaScript Beautify", "", "", "Format JavaScript source with indentation.")
+    push_op(mut out, c, "js-min", "JavaScript Minify", "", "", "Strip comments and redundant whitespace from JS.")
+    push_op(mut out, c, "js-ast", "JavaScript AST", "", "", "Parse JavaScript into a summary AST.")
+    push_op(mut out, c, "css-fmt", "CSS Beautify", "", "", "Pretty-print CSS stylesheets.")
+    push_op(mut out, c, "css-min", "CSS Minify", "", "", "Minify CSS stylesheets.")
+    push_op(mut out, c, "sql-fmt", "SQL Beautify", "", "", "Format SQL queries with line breaks and keywords.")
+    push_op(mut out, c, "sql-min", "SQL Minify", "", "", "Minify SQL queries onto one line.")
+    push_op(mut out, c, "code-fmt", "Code Beautify", "", "", "Generic brace-based code indentation.")
+    push_op(mut out, c, "camel", "To Camel Case", "", "", "Convert identifiers to camelCase.")
+    push_op(mut out, c, "kebab", "To Kebab Case", "", "", "Convert identifiers to kebab-case.")
+    push_op(mut out, c, "snake", "To Snake Case", "", "", "Convert identifiers to snake_case.")
+    push_op(mut out, c, "syntax-hl", "Syntax Highlight", "", "", "Apply ANSI syntax highlighting to code.")
+}
+
+priv fn add_forensics_ops(mut out: Vec<OpDef>) {
+    let c = "Forensics"
+    push_op(mut out, c, "magic", "Magic / File Info", "", "[--json]", "Identify binary/text format and ELF/Mach-O/PE headers.")
+    push_op(mut out, c, "auto", "Auto Detect", "", "[--depth N] [--top N] [--raw|--json]", "Automatically try nested encodings (CyberChef Magic).")
+    push_op(mut out, c, "hexdump", "To Hexdump", "", "[-w N] [-n LEN] [--skip OFF]", "Render classic offset + hex + ASCII dump.")
+    push_op(mut out, c, "hexdump", "From Hexdump", "-d", "-d", "Reverse a hexdump back to raw bytes.")
+    push_op(mut out, c, "entropy", "Entropy", "", "[-r|--json|--table] [-H] [-b N] [-p N]", "Measure Shannon entropy and optional byte histogram.")
+    push_op(mut out, c, "stats", "Frequency & IoC Stats", "", "[--mode all|ioc|chi|freq] [--top N] [--json]", "Inspect letter frequency, IoC, and chi-square score.")
+    push_op(mut out, c, "ioc", "Index of Coincidence", "", "[--json]", "Compute Index of Coincidence for cipher analysis.")
+    push_op(mut out, c, "chi", "Chi-Square Test", "", "[--json]", "Compute chi-square statistic against English.")
+    push_op(mut out, c, "freq", "Frequency Distribution", "", "[--top N] [--json]", "Show byte/character frequency histogram.")
+    push_op(mut out, c, "carve", "Carve Embedded Files", "", "[-x IDX] [--json]", "Scan for embedded files (binwalk-style carving).")
+    push_op(mut out, c, "yara", "YARA Rules", "--rule 'rule r { strings: $$a = \"http\" condition: $$a }'", "--rule TEXT [--json]", "Match YARA-lite text, hex, or regex rules.")
+    push_op(mut out, c, "plist", "Parse Plist", "", "", "Decode XML or binary bplist00 Apple property lists.")
+    push_op(mut out, c, "elf-info", "ELF Info", "", "[--syms]", "Inspect ELF sections, segments, and symbols.")
+    push_op(mut out, c, "exif", "Extract EXIF", "", "", "Read EXIF metadata tags from JPEG images.")
+    push_op(mut out, c, "remove-exif", "Remove EXIF", "", "", "Strip EXIF metadata segments from JPEG images.")
+    push_op(mut out, c, "id3", "Extract ID3", "", "", "Read ID3 tags from MP3 audio buffers.")
+    push_op(mut out, c, "debruijn", "De Bruijn Pattern", "-n 256", "[-n LEN] [--find]", "Generate cyclic pattern or locate crash offset.")
+}
+
+priv fn add_flow_control_ops(mut out: Vec<OpDef>) {
+    let c = "Flow control"
+    push_op(mut out, c, "fork", "Fork", "'b64'", "SUB_RECIPE [-s DELIM]", "Split input by delimiter and run sub-recipe per record.")
+    push_op(mut out, c, "subsection", "Subsection", "'[a-z]+' 'upper'", "PAT SUB_RECIPE", "Run sub-recipe only on slices matching regex.")
+    push_op(mut out, c, "merge", "Merge", "", "", "No-op marker pairing with Fork / Subsection output.")
+    push_op(mut out, c, "comment", "Comment", "", "", "Pipeline annotation step that passes input unchanged.")
+    push_op(mut out, c, "label", "Label", "loop", "NAME", "Declare a named target for Jump / Conditional Jump.")
+    push_op(mut out, c, "jump", "Jump", "loop --max 3", "NAME [--max N]", "Unconditionally jump to label up to max iterations.")
+    push_op(mut out, c, "cjump", "Conditional Jump", "loop --regex 'foo' --max 3", "NAME --regex PAT [--invert] [--max N]", "Jump to label when regex matches (or inverted).")
+    push_op(mut out, c, "reg", "Register", "'([a-z]+)'", "PAT [--group N]", "Capture regex match into register metadata.")
+    push_op(mut out, c, "ret", "Return", "", "", "Stop executing remaining pipeline steps immediately.")
+}
+
+priv fn add_other_ops(mut out: Vec<OpDef>) {
+    let c = "Other"
+    push_op(mut out, c, "perms", "Unix Permissions", "", "", "Convert Unix mode bits (e.g. 0755) to rwx notation.")
+    push_op(mut out, c, "objectid", "Mongo ObjectID", "", "", "Decode timestamp, host, and counter of Mongo ObjectID.")
+    push_op(mut out, c, "color", "Parse Color", "", "", "Convert hex, RGB, and HSL color values.")
+    push_op(mut out, c, "uuid", "Generate UUID", "", "[-d|--parse]", "Generate UUID v4 or inspect an existing UUID.")
+    push_op(mut out, c, "haversine", "Haversine Distance", "--unit km", "[--unit km|mi|nmi|m]", "Compute great-circle distance between lat/lon pairs.")
+    push_op(mut out, c, "qr", "Generate QR Code", "--ascii", "[--ascii]", "Generate QR code matrix rendered as ASCII.")
+}
+
+/// Returns all BloodChef operations organized across the 15 non-Favourites categories.
+pub fn catalog_ops() -> Vec<OpDef> {
+    let out: Vec<OpDef> = []
+    add_data_format_ops(mut out)
+    add_data_format_extra_ops(mut out)
+    add_encryption_ops(mut out)
+    add_classic_cipher_ops(mut out)
+    add_public_key_ops(mut out)
+    add_arith_logic_ops(mut out)
+    add_networking_ops(mut out)
+    add_language_ops(mut out)
+    add_utils_ops(mut out)
+    add_datetime_ops(mut out)
+    add_extractor_ops(mut out)
+    add_compression_ops(mut out)
+    add_hashing_ops(mut out)
+    add_code_tidy_ops(mut out)
+    add_forensics_ops(mut out)
+    add_flow_control_ops(mut out)
+    add_other_ops(mut out)
+    out
+}
+
+/// Returns true for the default starred essentials shown in Favourites.
+pub fn is_default_favourite(id: str, name: str) -> bool {
+    let low_id = to_lower_ascii(id.trim())
+    let low_name = to_lower_ascii(name.trim())
+    match low_name {
+        "to hex" | "from hex" | "to base64" | "from base64" |
+        "xor" | "rot13" | "aes encrypt" | "aes decrypt" |
+        "url encode" | "url decode" | "hash (sha-256 / all)" | "hash" |
+        "regular expression" | "entropy" | "strings" |
+        "to hexdump" | "hexdump" | "magic / file info" | "magic" |
+        "auto detect" | "json format" => true,
+        _ => match low_id {
+            "to-hex" | "from-hex" | "to-base64" | "from-base64" |
+            "aes-enc" | "aes-dec" => true,
+            _ => false,
+        },
+    }
+}
+
+priv fn make_step(id: str, args: str) -> SampleStep {
+    SampleStep { id: id.clone(), args: args.clone() }
+}
+
+/// Built-in sample recipes ready to load and run in the Web UI.
+pub fn sample_recipes() -> Vec<SampleRecipe> {
+    let out: Vec<SampleRecipe> = []
+    out.push(SampleRecipe {
+        name: "B64 -> Hex -> Entropy",
+        input: "NjE2MjYxNjI=",
+        steps: [
+            make_step("b64", "-d"),
+            make_step("hex", "-d"),
+            make_step("entropy", ""),
+        ],
+    })
+    out.push(SampleRecipe {
+        name: "Hex -> Strings + Regex",
+        input: "68 65 6c 6c 6f 20 68 74 74 70 73 3a 2f 2f 65 78 61 6d 70 6c 65 2e 63 6f 6d 0a",
+        steps: [
+            make_step("hex", "-d"),
+            make_step("extract", ""),
+        ],
+    })
+    out.push(SampleRecipe {
+        name: "XOR Brute / Decrypt",
+        input: "232e2727246b3c2439272f",
+        steps: [
+            make_step("hex", "-d"),
+            make_step("xor", "-k 4b"),
+        ],
+    })
+    out.push(SampleRecipe {
+        name: "AES-128-GCM -> Base64",
+        input: "BloodChef runs in WebAssembly!",
+        steps: [
+            make_step("aes", "-k 000102030405060708090a0b0c0d0e0f --iv 000000000000000000000000"),
+            make_step("b64", ""),
+        ],
+    })
+    out.push(SampleRecipe {
+        name: "JWT Decode",
+        input: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkJsb29kQ2hlZiIsImlhdCI6MTUxNjIzOTAyMn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        steps: [
+            make_step("jwt", ""),
+        ],
+    })
+    out.push(SampleRecipe {
+        name: "JSON -> YAML",
+        input: "{\"name\":\"bloodchef\",\"lang\":\"blood\",\"target\":\"wasm32\"}",
+        steps: [
+            make_step("json2yaml", ""),
+        ],
+    })
+    out
+}
+
+/// Joins enabled recipe steps (`id` + optional trimmed `args`) with `" | "`.
+pub fn build_recipe_str(ids: [str], args: [str], enabled: [bool]) -> str {
+    let out = std.bytes.Bytes.new()
+    let count: u64 = 0
+    for i in 0..ids.len() {
+        if i < enabled.len() && !enabled[i] { continue }
+        let id = ids[i].trim()
+        if id.is_empty() { continue }
+        if count > 0 { out.push_str(" | ") }
+        out.push_str(id)
+        if i < args.len() {
+            let a = args[i].trim()
+            if !a.is_empty() {
+                out.push_str(" ")
+                out.push_str(a)
+            }
+        }
+        count += 1
+    }
+    out.into_str_lossy()
+}
+
+/// Case-insensitive substring match against op name, id, category, description, and hint.
+pub fn op_matches_query(op: OpDef, query: str) -> bool {
+    let q = to_lower_ascii(query.trim())
+    if q.is_empty() { return true }
+    to_lower_ascii(op.name).contains(q)
+        || to_lower_ascii(op.id).contains(q)
+        || to_lower_ascii(op.category).contains(q)
+        || to_lower_ascii(op.description).contains(q)
+        || to_lower_ascii(op.hint).contains(q)
+}

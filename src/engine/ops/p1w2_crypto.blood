@@ -1,0 +1,393 @@
+namespace bloodchef
+
+// === Fernet (AES-128-CBC + HMAC-SHA256, Base64URL) ===
+/// Fernet encrypt/decrypt (32-byte key = 16-byte signing + 16-byte encryption; note: unaudited crypto).
+pub fn run_fernet(input: [u8], key_raw: [u8], iv_raw: [u8], ts: u64, decrypt: bool) -> Vec<u8> needs { std.sys.Random } fails { ChefError } {
+    if key_raw.len() != 32 { fail usage_err("fernet requires a 32-byte key (Base64URL or hex)") }
+    let sign_k = key_raw[0..16]
+    let enc_k = key_raw[16..32]
+    if !decrypt {
+        let iv: Vec<u8> = if iv_raw.len() == 16 {
+            let v: Vec<u8> = []; for i in 0..16u64 { v.push(iv_raw[i]) }; v
+        } else if iv_raw.len() == 0 {
+            try { std.sys.Random.bytes(16)? } catch { std.os.Errno { code } => fail chef_err("rng failed ($code)") }
+        } else {
+            fail usage_err("fernet --iv must be 16 bytes")
+        }
+        let ct = run_aes_mode(input, enc_k, iv, "cbc", false)?
+        let token = std.bytes.Bytes.with_capacity(1 + 8 + 16 + ct.len() + 32)
+        token.push_byte(0x80)
+        token.push_u64_be(ts)
+        token.push_bytes(iv)
+        token.push_bytes(ct)
+        let mac = std.crypto.hmac_sha256(sign_k, token)
+        token.push_bytes(mac)
+        return to_base64(token, Base64Options { alphabet: .Url })
+    }
+    let raw = from_base64(input, Base64Options { alphabet: .Url })?
+    if raw.len() < 1 + 8 + 16 + 16 + 32 { fail chef_err("fernet token too short") }
+    if raw[0] != 0x80 { fail chef_err("invalid fernet version byte (expected 0x80)") }
+    let msg_end = raw.len() - 32
+    let mac = std.crypto.hmac_sha256(sign_k, raw[0..msg_end])
+    let diff: u8 = 0
+    for i in 0..32u64 { diff |= mac[i] ^ raw[msg_end + i] }
+    if diff != 0 { fail chef_err("fernet HMAC verification failed") }
+    let iv = raw[9..25]
+    let ct = raw[25..msg_end]
+    run_aes_mode(ct, enc_k, iv, "cbc", true)?
+}
+
+// === DES & Triple DES (FIPS 46-3; legacy/CTF analysis only) ===
+const DES_PC1: [u8; 56] = [
+    57,49,41,33,25,17,9, 1,58,50,42,34,26,18, 10,2,59,51,43,35,27, 19,11,3,60,52,44,36,
+    63,55,47,39,31,23,15, 7,62,54,46,38,30,22, 14,6,61,53,45,37,29, 21,13,5,28,20,12,4,
+]
+const DES_PC2: [u8; 48] = [
+    14,17,11,24,1,5, 3,28,15,6,21,10, 23,19,12,4,26,8, 16,7,27,20,13,2,
+    41,52,31,37,47,55, 30,40,51,45,33,48, 44,49,39,56,34,53, 46,42,50,36,29,32,
+]
+const DES_SHIFTS: [u8; 16] = [1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1]
+
+priv fn permute64(val: u64, table: [u8], in_bits: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..table.len() {
+        let bit_pos = in_bits - table[i].to_u64()
+        out = (out << 1) | ((val >> bit_pos) & 1)
+    }
+    out
+}
+
+priv fn des_ip_fast(x: u64) -> (u64, u64) {
+    let l = (x >> 32) & 0xffffffff
+    let r = x & 0xffffffff
+    let t = ((l >> 4) ^ r) & 0x0f0f0f0f; r ^= t; l ^= t << 4
+    t = ((l >> 16) ^ r) & 0x0000ffff; r ^= t; l ^= t << 16
+    t = ((r >> 2) ^ l) & 0x33333333; l ^= t; r ^= t << 2
+    t = ((r >> 8) ^ l) & 0x00ff00ff; l ^= t; r ^= t << 8
+    t = ((l >> 1) ^ r) & 0x55555555; r ^= t; l ^= t << 1
+    (l, r)
+}
+
+priv fn des_fp_fast(l_in: u64, r_in: u64) -> u64 {
+    let l = l_in & 0xffffffff
+    let r = r_in & 0xffffffff
+    let t = ((l >> 1) ^ r) & 0x55555555; r ^= t; l ^= t << 1
+    t = ((r >> 8) ^ l) & 0x00ff00ff; l ^= t; r ^= t << 8
+    t = ((r >> 2) ^ l) & 0x33333333; l ^= t; r ^= t << 2
+    t = ((l >> 16) ^ r) & 0x0000ffff; r ^= t; l ^= t << 16
+    t = ((l >> 4) ^ r) & 0x0f0f0f0f; r ^= t; l ^= t << 4
+    (l << 32) | r
+}
+
+@derive(Copy)
+pub struct DesSubkeys {
+    a: [u32; 16]
+    b: [u32; 16]
+}
+
+pub fn des_subkeys(key64: u64) -> DesSubkeys {
+    let cd = permute64(key64, DES_PC1, 64)
+    let c = (cd >> 28) & 0x0fffffff
+    let d = cd & 0x0fffffff
+    let a: [u32; 16] = [0; 16]
+    let b: [u32; 16] = [0; 16]
+    for r in 0..16u64 {
+        let sh = DES_SHIFTS[r].to_u64()
+        c = ((c << sh) | (c >> (28 - sh))) & 0x0fffffff
+        d = ((d << sh) | (d >> (28 - sh))) & 0x0fffffff
+        let k = permute64((c << 28) | d, DES_PC2, 56)
+        let e0 = ((k >> 42) & 0x3f).to_u32()
+        let e1 = ((k >> 36) & 0x3f).to_u32()
+        let e2 = ((k >> 30) & 0x3f).to_u32()
+        let e3 = ((k >> 24) & 0x3f).to_u32()
+        let e4 = ((k >> 18) & 0x3f).to_u32()
+        let e5 = ((k >> 12) & 0x3f).to_u32()
+        let e6 = ((k >> 6) & 0x3f).to_u32()
+        let e7 = (k & 0x3f).to_u32()
+        a[r] = (e1 << 24) | (e3 << 16) | (e5 << 8) | e7
+        b[r] = (e0 << 24) | (e2 << 16) | (e4 << 8) | e6
+    }
+    DesSubkeys { a, b }
+}
+
+pub fn des_block(blk64: u64, sk: DesSubkeys, decrypt: bool) -> u64 {
+    let (l64, r64) = des_ip_fast(blk64)
+    let l = l64.to_u32()
+    let r = r64.to_u32()
+    for i in 0..16u64 {
+        let ri = if decrypt { 15 - i } else { i }
+        let u = r.rotate_left(1) ^ sk.a[ri]
+        let t = r.rotate_right(3) ^ sk.b[ri]
+        let f = DES_SP[((t >> 24) & 0x3f).to_u64()] ^
+            DES_SP[64 + ((u >> 24) & 0x3f).to_u64()] ^
+            DES_SP[128 + ((t >> 16) & 0x3f).to_u64()] ^
+            DES_SP[192 + ((u >> 16) & 0x3f).to_u64()] ^
+            DES_SP[256 + ((t >> 8) & 0x3f).to_u64()] ^
+            DES_SP[320 + ((u >> 8) & 0x3f).to_u64()] ^
+            DES_SP[384 + (t & 0x3f).to_u64()] ^
+            DES_SP[448 + (u & 0x3f).to_u64()]
+        let nl = r
+        r = l ^ f
+        l = nl
+    }
+    des_fp_fast(r.to_u64(), l.to_u64())
+}
+
+priv fn bytes_to_u64_be(b: [u8], pos: u64) -> u64 {
+    (b[pos].to_u64() << 56) | (b[pos + 1].to_u64() << 48) | (b[pos + 2].to_u64() << 40) | (b[pos + 3].to_u64() << 32) |
+    (b[pos + 4].to_u64() << 24) | (b[pos + 5].to_u64() << 16) | (b[pos + 6].to_u64() << 8) | b[pos + 7].to_u64()
+}
+
+priv fn push_u64_be_bytes(mut out: std.bytes.Bytes, v: u64) {
+    out.push_u64_be(v)
+}
+
+priv fn pkcs7_pad8(data: [u8]) -> Vec<u8> {
+    let pad = 8 - (data.len() % 8)
+    let out = std.bytes.Bytes.with_capacity(data.len() + pad)
+    out.push_bytes(data)
+    for _ in 0..pad { out.push_byte(pad.to_u8()) }
+    out.into_vec()
+}
+
+priv fn pkcs7_unpad8(data: [u8]) -> Vec<u8> fails { ChefError } {
+    pkcs7_unpad_bs(data, 8)?
+}
+
+@derive(Copy)
+pub struct BlockCipherFlags {
+    pub triple: bool = false
+    pub cbc: bool = false
+    pub decrypt: bool = false
+    pub no_pad: bool = false
+}
+
+/// DES and Triple-DES (ECB/CBC, PKCS#7 padding unless `--no-pad`).
+pub fn run_des(input: [u8], key: [u8], iv: [u8], flags: BlockCipherFlags) -> Vec<u8> fails { ChefError } {
+    let triple = flags.triple
+    let cbc = flags.cbc
+    let decrypt = flags.decrypt
+    let no_pad = flags.no_pad
+    if !triple && key.len() != 8 { fail usage_err("DES requires an 8-byte key") }
+    if triple && key.len() != 16 && key.len() != 24 { fail usage_err("3DES requires a 16- or 24-byte key") }
+    if cbc && iv.len() != 8 { fail usage_err("DES/3DES CBC requires an 8-byte --iv") }
+    let sk1 = des_subkeys(bytes_to_u64_be(key, 0))
+    let sk2 = if triple { des_subkeys(bytes_to_u64_be(key, 8)) } else { sk1 }
+    let sk3 = if triple { des_subkeys(bytes_to_u64_be(key, if key.len() == 24 { 16 } else { 0 })) } else { sk1 }
+
+    let use_pad = !decrypt && !no_pad
+    if !use_pad && input.len() % 8 != 0 { fail chef_err("DES/3DES input must be a multiple of 8 bytes") }
+    let full_end = input.len() - (input.len() % 8)
+    let out_cap = if use_pad { full_end + 8 } else { input.len() }
+    let out = std.bytes.Bytes.with_capacity(out_cap)
+    let prev: u64 = if cbc { bytes_to_u64_be(iv, 0) } else { 0 }
+
+    let i: u64 = 0
+    while i < full_end {
+        let blk = bytes_to_u64_be(input, i)
+        let x = if cbc && !decrypt { blk ^ prev } else { blk }
+        let res = if !triple {
+            des_block(x, sk1, decrypt)
+        } else if !decrypt {
+            des_block(des_block(des_block(x, sk1, false), sk2, true), sk3, false)
+        } else {
+            des_block(des_block(des_block(x, sk3, true), sk2, false), sk1, true)
+        }
+        if cbc {
+            if decrypt { res ^= prev; prev = blk } else { prev = res }
+        }
+        push_u64_be_bytes(mut out, res)
+        i += 8
+    }
+    if use_pad {
+        let rem = input.len() - full_end
+        let pad = 8 - rem
+        let tail: [u8; 8] = [pad.to_u8(); 8]
+        for j in 0..rem { tail[j] = input[full_end + j] }
+        let blk = bytes_to_u64_be(tail, 0)
+        let x = if cbc { blk ^ prev } else { blk }
+        let res = if !triple {
+            des_block(x, sk1, false)
+        } else {
+            des_block(des_block(des_block(x, sk1, false), sk2, true), sk3, false)
+        }
+        push_u64_be_bytes(mut out, res)
+    }
+    if decrypt && !no_pad { pkcs7_unpad8(out)? } else { out.into_vec() }
+}
+
+// === Blowfish (ECB/CBC, verified pi tables from p1w2_bf_tables.blood) ===
+pub struct BlowfishCtx {
+    pub p: [u32; 18]
+    pub s0: [u32; 256]
+    pub s1: [u32; 256]
+    pub s2: [u32; 256]
+    pub s3: [u32; 256]
+}
+
+pub fn bf_add(a: u32, b: u32) -> u32 { ((a.to_u64() + b.to_u64()) & 0xffffffff).to_u32() }
+
+pub fn bf_f(ctx: BlowfishCtx, x: u32) -> u32 {
+    let a = ((x >> 24) & 0xff).to_u64()
+    let b = ((x >> 16) & 0xff).to_u64()
+    let c = ((x >> 8) & 0xff).to_u64()
+    let d = (x & 0xff).to_u64()
+    bf_add((bf_add(ctx.s0[a], ctx.s1[b]) ^ ctx.s2[c]), ctx.s3[d])
+}
+
+pub fn bf_enc_pair(ctx: BlowfishCtx, l0: u32, r0: u32) -> (u32, u32) {
+    let l = l0; let r = r0
+    for i in 0..16u64 {
+        l ^= ctx.p[i]
+        r ^= bf_f(ctx, l)
+        let t = l; l = r; r = t
+    }
+    let t = l; l = r; r = t
+    r ^= ctx.p[16]
+    l ^= ctx.p[17]
+    (l, r)
+}
+
+priv fn bf_dec_pair(ctx: BlowfishCtx, l0: u32, r0: u32) -> (u32, u32) {
+    let l = l0; let r = r0
+    let i: u64 = 17
+    while i > 1 {
+        l ^= ctx.p[i]
+        r ^= bf_f(ctx, l)
+        let t = l; l = r; r = t
+        i -= 1
+    }
+    let t = l; l = r; r = t
+    r ^= ctx.p[1]
+    l ^= ctx.p[0]
+    (l, r)
+}
+
+priv fn bf_init(key: [u8]) -> BlowfishCtx fails { ChefError } {
+    if key.len() < 4 || key.len() > 56 { fail usage_err("Blowfish key must be 4..=56 bytes") }
+    let ctx = BlowfishCtx { p: BF_P_INIT, s0: BF_S0_INIT, s1: BF_S1_INIT, s2: BF_S2_INIT, s3: BF_S3_INIT }
+    let ki: u64 = 0
+    for i in 0..18u64 {
+        let w: u32 = 0
+        for _ in 0..4u64 {
+            w = (w << 8) | key[ki].to_u32()
+            ki = (ki + 1) % key.len()
+        }
+        ctx.p[i] ^= w
+    }
+    let l: u32 = 0; let r: u32 = 0
+    let i: u64 = 0
+    while i < 18 {
+        let pr = bf_enc_pair(ctx, l, r); l = pr.0; r = pr.1
+        ctx.p[i] = l; ctx.p[i + 1] = r
+        i += 2
+    }
+    i = 0
+    while i < 256 {
+        let pr = bf_enc_pair(ctx, l, r); l = pr.0; r = pr.1
+        ctx.s0[i] = l; ctx.s0[i + 1] = r
+        i += 2
+    }
+    i = 0
+    while i < 256 {
+        let pr = bf_enc_pair(ctx, l, r); l = pr.0; r = pr.1
+        ctx.s1[i] = l; ctx.s1[i + 1] = r
+        i += 2
+    }
+    i = 0
+    while i < 256 {
+        let pr = bf_enc_pair(ctx, l, r); l = pr.0; r = pr.1
+        ctx.s2[i] = l; ctx.s2[i + 1] = r
+        i += 2
+    }
+    i = 0
+    while i < 256 {
+        let pr = bf_enc_pair(ctx, l, r); l = pr.0; r = pr.1
+        ctx.s3[i] = l; ctx.s3[i + 1] = r
+        i += 2
+    }
+    ctx
+}
+
+/// Blowfish ECB/CBC encrypt/decrypt (legacy — analysis/CTF only).
+pub fn run_blowfish(input: [u8], key: [u8], iv: [u8], flags: BlockCipherFlags) -> Vec<u8> fails { ChefError } {
+    let cbc = flags.cbc
+    let decrypt = flags.decrypt
+    let no_pad = flags.no_pad
+    if cbc && iv.len() != 8 { fail usage_err("Blowfish CBC requires an 8-byte --iv") }
+    let ctx = bf_init(key)?
+    let data: Vec<u8> = if !decrypt && !no_pad {
+        pkcs7_pad8(input)
+    } else {
+        if input.len() % 8 != 0 { fail chef_err("Blowfish input must be a multiple of 8 bytes") }
+        let v: Vec<u8> = []; for i in 0..input.len() { v.push(input[i]) }; v
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let prev: u64 = if cbc { bytes_to_u64_be(iv, 0) } else { 0 }
+    let i: u64 = 0
+    while i < data.len() {
+        let blk = bytes_to_u64_be(data, i)
+        let x = if cbc && !decrypt { blk ^ prev } else { blk }
+        let l = ((x >> 32) & 0xffffffff).to_u32()
+        let r = (x & 0xffffffff).to_u32()
+        let pr = if decrypt { bf_dec_pair(ctx, l, r) } else { bf_enc_pair(ctx, l, r) }
+        let res = (pr.0.to_u64() << 32) | pr.1.to_u64()
+        if cbc {
+            if decrypt { res ^= prev; prev = blk } else { prev = res }
+        }
+        push_u64_be_bytes(mut out, res)
+        i += 8
+    }
+    if decrypt && !no_pad { pkcs7_unpad8(out)? } else { out.into_vec() }
+}
+
+/// Decodes Microsoft Script Encoder (`.vbe`/`.jse`) obfuscated scripts.
+pub fn run_vbe_decode(input: [u8]) -> Vec<u8> fails { ChefError } {
+    let text = std.text.from_utf8_lossy(input)
+    let start_pos = try { text.find("#@~^")? } catch { NotFound { .. } => fail chef_err("no '#@~^' Microsoft Script Encoder header found") }
+    let body_start = start_pos + 12 // skip #@~^XXXXXX==
+    if body_start >= text.len() { fail chef_err("truncated VBE/JSE script") }
+    let end_pos = try { text.find_from("==^#~@", body_start)? } catch { NotFound { .. } => text.len() }
+    // CyberChef strips the 6-char base64 CRC immediately before ==^#~@
+    let enc_end = if end_pos >= body_start + 6 { end_pos - 6 } else { end_pos }
+    let enc = text[body_start..enc_end]
+    let out = std.bytes.Bytes.with_capacity(enc.len())
+    let col: u64 = 0
+    let i: u64 = 0
+    while i < enc.len() {
+        let b = enc.byte(i)
+        if b < 0x80 {
+            if b == '@' && i + 1 < enc.len() {
+                let esc = enc.byte(i + 1)
+                match esc {
+                    '#' => out.push_byte('\r'),
+                    '&' => out.push_byte('\n'),
+                    '!' => out.push_byte('<'),
+                    '*' => out.push_byte('>'),
+                    '$' => out.push_byte('@'),
+                    _ => out.push_byte(esc),
+                }
+                i += 2
+                col += 1
+                continue
+            }
+            if b == 9 || b == '\r' || b == '\n' {
+                out.push_byte(b)
+                i += 1
+                continue
+            }
+            let table = VBE_COMB[col % 64]
+            let decoded = match table {
+                0 => VBE_T0[b.to_u64()],
+                1 => VBE_T1[b.to_u64()],
+                _ => VBE_T2[b.to_u64()],
+            }
+            out.push_byte(decoded)
+            col += 1
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.into_vec()
+}

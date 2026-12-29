@@ -1,0 +1,10 @@
+.blood/
+*.wasm
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+AGENTS.md

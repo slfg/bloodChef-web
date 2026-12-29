@@ -1,0 +1,34 @@
+Package {
+    name: "bloodchef_web"
+    version: "0.9.1"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.web", source: .Blood, allow_ffi: true },
+        Dep { name: "regex", source: .Blood },
+        Dep { name: "binfmt", source: .Blood },
+        Dep { name: "trie", source: .Blood },
+        Dep { name: "tar", source: .Blood },
+        Dep { name: "zip", source: .Blood },
+        Dep { name: "lz4", source: .Blood },
+        Dep { name: "xz", source: .Blood },
+        Dep { name: "proto", source: .Blood },
+        Dep { name: "cbor", source: .Blood },
+        Dep { name: "csv", source: .Blood },
+        Dep { name: "msgpack", source: .Blood },
+        Dep { name: "yaml", source: .Blood },
+        Dep { name: "xml", source: .Blood },
+        Dep { name: "md", source: .Blood },
+        Dep { name: "ansi", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "open_surface",
+            "close_surface",
+            "step_surface",
+            "edit_surface",
+            "read_surface_*",
+            "chef_*",
+        ]
+    }
+}

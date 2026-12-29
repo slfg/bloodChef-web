@@ -1,0 +1,137 @@
+namespace bloodchef_web_tests
+
+test "all catalog operations parse cleanly with default args" {
+    let ops = bloodchef.catalog_ops()
+    assert ops.len() >= 300
+    let failures: Vec<str> = []
+    for op in ops {
+        try {
+            let _step = bloodchef.parse_single_step(op.id, op.default_args)?
+        } catch {
+            bloodchef.ChefError { message, .. } => {
+                failures.push("${op.category} / ${op.name} (${op.id} ${op.default_args}): $message")
+            }
+        }
+    }
+    let first_err = if failures.len() > 0 { failures[0].clone() } else { "" }
+    assert first_err == ""
+}
+
+test "all built-in sample recipes execute cleanly" {
+    let samples = bloodchef.sample_recipes()
+    assert samples.len() == 6
+    let app = bloodchef.ChefApp.new()
+    for i in 0..samples.len() {
+        let _ = bloodchef.update_app(mut app, bloodchef.Msg.LoadSample { ix: i }, ui.Cmds.new<bloodchef.Msg>())
+        assert app.error_msg.is_empty()
+        assert app.output_bytes.len() > 0
+    }
+}
+
+test "sample 3 XOR decodes hello world" {
+    let app = bloodchef.ChefApp.new()
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.LoadSample { ix: 2 }, ui.Cmds.new<bloodchef.Msg>())
+    assert app.error_msg.is_empty()
+    let out = std.text.from_utf8_lossy(app.output_bytes.view_of())
+    assert out == "hello world"
+}
+
+test "recipe editing, breakpoints, step, swap, search, theme, and io actions" {
+    let app = bloodchef.ChefApp.new()
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ClearRecipe, ui.Cmds.new<bloodchef.Msg>())
+    assert app.steps.len() == 0
+
+    app.set_input_bytes(std.bytes.of_str("hello"))
+    assert app.output_bytes.len() == 5
+
+    // Add To Hex from catalog
+    let hex_ix: u64 = 0
+    for i in 0..app.ops.len() {
+        if app.ops[i].id == "hex" && app.ops[i].default_args.is_empty() {
+            hex_ix = i
+            break
+        }
+    }
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.AddOp { op_ix: hex_ix }, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "68656c6c6f"
+
+    // Uppercase flag via inline args
+    let uid = app.steps[0].uid
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.SetStepArgs { uid, value: "-u" }, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "68656C6C6F"
+
+    // Breakpoint pauses before step
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleStepBreakpoint { uid }, ui.Cmds.new<bloodchef.Msg>())
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.Bake, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "hello"
+
+    // Step runs past breakpoint
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.StepOnce, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "68656C6C6F"
+
+    // Disable step -> pass-through
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleStepEnabled { uid }, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.output_bytes.view_of()) == "hello"
+
+    // Re-enable, toggle back, remove, swap
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleStepBreakpoint { uid }, ui.Cmds.new<bloodchef.Msg>())
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleStepEnabled { uid }, ui.Cmds.new<bloodchef.Msg>())
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.OutputToInput, ui.Cmds.new<bloodchef.Msg>())
+    assert std.text.from_utf8_lossy(app.input_bytes.view_of()) == "68656C6C6F"
+
+    // Remove step
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.RemoveStep { uid }, ui.Cmds.new<bloodchef.Msg>())
+    assert app.steps.len() == 0
+
+    // Theme + IO action queue
+    assert app.dark
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleTheme, ui.Cmds.new<bloodchef.Msg>())
+    assert !app.dark
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.RequestCopy, ui.Cmds.new<bloodchef.Msg>())
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.RequestDownload, ui.Cmds.new<bloodchef.Msg>())
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.RequestUpload, ui.Cmds.new<bloodchef.Msg>())
+    assert app.take_io_action() == bloodchef.IO_ACTION_COPY
+    assert app.take_io_action() == bloodchef.IO_ACTION_DOWNLOAD
+    assert app.take_io_action() == bloodchef.IO_ACTION_UPLOAD
+    assert app.take_io_action() == bloodchef.IO_ACTION_NONE
+}
+
+test "headless ui.web.Surface renders 4 panes and modal dialog" {
+    let surf = ui.web.Surface.open_with_capacity<bloodchef.Msg>(512u64, 1280.0, 800.0, false)
+    let app = bloodchef.ChefApp.new()
+    let hdr = surf.step_with(mut app, 1000u64, 0u32, 0u32, 0, 0, bloodchef.draw_app, bloodchef.update_app)
+    assert hdr.quads > 10u32
+    assert hdr.runs > 10u32
+    assert hdr.controls > 10u32
+    assert !hdr.has_modal
+
+    let empty_node = ui.engine.A11yNode {
+        id: 0u64, parent: 0u64, x: 0.0, y: 0.0, w: 0.0, h: 0.0,
+        label_at: 0u32, label_len: 0u32, value_at: 0u32, value_len: 0u32,
+        pos_in_set: 0u32, set_size: 0u32, role: 0u8, flags: 0u8, reserved: 0u16, pad: 0u32,
+    }
+    let ctrls: Vec<ui.engine.A11yNode> = Vec.filled(hdr.controls.to_u64(), empty_node)
+    let _ = surf.copy_controls(mut ctrls.items.slice_mut(0, hdr.controls.to_u64()))
+    let names: Vec<u8> = Vec.filled(hdr.name_bytes.to_u64(), 0u8)
+    let _ = surf.copy_names(mut names.items.slice_mut(0, hdr.name_bytes.to_u64()))
+
+    let found_in = false
+    let found_out = false
+    for c in ctrls {
+        let at = c.label_at.to_u64()
+        let len = c.label_len.to_u64()
+        if at + len <= names.len() {
+            let label = std.text.from_utf8_lossy(names[at..at + len])
+            if label == "Input data" { found_in = true }
+            if label == "Output data" { found_out = true }
+        }
+    }
+    assert found_in
+    assert found_out
+
+    // Open Samples modal -> invalidate scene so retained view rebuilds, then has_modal must become true
+    let _ = bloodchef.update_app(mut app, bloodchef.Msg.ToggleSamples, ui.Cmds.new<bloodchef.Msg>())
+    surf.win.invalidate()
+    let hdr2 = surf.step_with(mut app, 2000u64, 0u32, 0u32, 0, 0, bloodchef.draw_app, bloodchef.update_app)
+    assert hdr2.has_modal
+}

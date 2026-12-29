@@ -1,0 +1,653 @@
+namespace bloodchef
+
+/// Arbitrary-precision unsigned integer (little-endian base 2^32 limbs, canonical no trailing zeros).
+pub struct BigU {
+    pub limbs: Vec<u32>
+}
+
+pub fn big_zero() -> BigU { BigU { limbs: [] } }
+
+pub fn big_from_u64(v: u64) -> BigU {
+    let limbs: Vec<u32> = []
+    if v != 0 {
+        limbs.push((v & 0xffffffff).to_u32())
+        let hi = v >> 32
+        if hi != 0 { limbs.push(hi.to_u32()) }
+    }
+    BigU { limbs }
+}
+
+pub fn big_trim(mut a: BigU) {
+    while a.limbs.len() > 0 && a.limbs[a.limbs.len() - 1] == 0 {
+        let _x = a.limbs.pop() ?? 0
+    }
+}
+
+pub fn big_is_zero(a: BigU) -> bool { a.limbs.len() == 0 }
+pub fn big_is_one(a: BigU) -> bool { a.limbs.len() == 1 && a.limbs[0] == 1 }
+pub fn big_is_even(a: BigU) -> bool { a.limbs.len() == 0 || (a.limbs[0] & 1) == 0 }
+
+pub fn big_clone(a: BigU) -> BigU {
+    let l: Vec<u32> = Vec.with_capacity(a.limbs.len())
+    for i in 0..a.limbs.len() { l.push(a.limbs[i]) }
+    BigU { limbs: l }
+}
+
+pub fn big_cmp(a: BigU, b: BigU) -> i64 {
+    if a.limbs.len() < b.limbs.len() { return -1 }
+    if a.limbs.len() > b.limbs.len() { return 1 }
+    let i = a.limbs.len()
+    while i > 0 {
+        i -= 1
+        if a.limbs[i] < b.limbs[i] { return -1 }
+        if a.limbs[i] > b.limbs[i] { return 1 }
+    }
+    0
+}
+
+pub fn big_bit_len(a: BigU) -> u64 {
+    if a.limbs.len() == 0 { return 0 }
+    let top = a.limbs[a.limbs.len() - 1]
+    let bits = (a.limbs.len() - 1) * 32
+    let t = top
+    while t > 0 { bits += 1; t >>= 1 }
+    bits
+}
+
+pub fn big_bit(a: BigU, idx: u64) -> bool {
+    let li = idx / 32
+    if li >= a.limbs.len() { return false }
+    ((a.limbs[li] >> (idx % 32).to_u32()) & 1) != 0
+}
+
+pub fn big_add(a: BigU, b: BigU) -> BigU {
+    let n = if a.limbs.len() > b.limbs.len() { a.limbs.len() } else { b.limbs.len() }
+    let out: Vec<u32> = Vec.with_capacity(n + 1)
+    let carry: u64 = 0
+    for i in 0..n {
+        let av: u64 = if i < a.limbs.len() { a.limbs[i].to_u64() } else { 0 }
+        let bv: u64 = if i < b.limbs.len() { b.limbs[i].to_u64() } else { 0 }
+        let sum = av + bv + carry
+        out.push((sum & 0xffffffff).to_u32())
+        carry = sum >> 32
+    }
+    if carry > 0 { out.push(carry.to_u32()) }
+    BigU { limbs: out }
+}
+
+/// Requires a >= b.
+pub fn big_sub(a: BigU, b: BigU) -> BigU fails { ChefError } {
+    if big_cmp(a, b) < 0 { fail chef_err("big integer subtraction underflow") }
+    let out: Vec<u32> = Vec.with_capacity(a.limbs.len())
+    let borrow: i64 = 0
+    for i in 0..a.limbs.len() {
+        let av = a.limbs[i].to_i64()
+        let bv: i64 = if i < b.limbs.len() { b.limbs[i].to_i64() } else { 0 }
+        let diff = av - bv - borrow
+        if diff < 0 {
+            out.push((diff + 0x100000000).to_u32())
+            borrow = 1
+        } else {
+            out.push(diff.to_u32())
+            borrow = 0
+        }
+    }
+    let res = BigU { limbs: out }
+    big_trim(mut res)
+    res
+}
+
+pub fn big_mul(a: BigU, b: BigU) -> BigU {
+    if big_is_zero(a) || big_is_zero(b) { return big_zero() }
+    let out: Vec<u32> = Vec.with_capacity(a.limbs.len() + b.limbs.len())
+    for _ in 0..(a.limbs.len() + b.limbs.len()) { out.push(0) }
+    for i in 0..a.limbs.len() {
+        let carry: u64 = 0
+        let ai = a.limbs[i].to_u64()
+        for j in 0..b.limbs.len() {
+            let cur = out[i + j].to_u64() + ai * b.limbs[j].to_u64() + carry
+            out[i + j] = (cur & 0xffffffff).to_u32()
+            carry = cur >> 32
+        }
+        let k = i + b.limbs.len()
+        while carry > 0 {
+            let cur = out[k].to_u64() + carry
+            out[k] = (cur & 0xffffffff).to_u32()
+            carry = cur >> 32
+            k += 1
+        }
+    }
+    let res = BigU { limbs: out }
+    big_trim(mut res)
+    res
+}
+
+pub fn big_shr1(a: BigU) -> BigU {
+    let out: Vec<u32> = Vec.with_capacity(a.limbs.len())
+    let carry: u32 = 0
+    let i = a.limbs.len()
+    for _ in 0..i { out.push(0) }
+    while i > 0 {
+        i -= 1
+        let v = a.limbs[i]
+        out[i] = (v >> 1) | (carry << 31)
+        carry = v & 1
+    }
+    let res = BigU { limbs: out }
+    big_trim(mut res)
+    res
+}
+
+pub fn big_div_u32(a: BigU, d: u32) -> (BigU, u32) fails { ChefError } {
+    if d == 0 { fail chef_err("division by zero") }
+    let du = d.to_u64()
+    let q: Vec<u32> = Vec.with_capacity(a.limbs.len())
+    for _ in 0..a.limbs.len() { q.push(0) }
+    let rem: u64 = 0
+    let i = a.limbs.len()
+    while i > 0 {
+        i -= 1
+        let cur = (rem << 32) | a.limbs[i].to_u64()
+        q[i] = (cur / du).to_u32()
+        rem = cur % du
+    }
+    let res = BigU { limbs: q }
+    big_trim(mut res)
+    (res, rem.to_u32())
+}
+
+/// Knuth Algorithm D multi-limb division in base 2^32 (zero per-bit allocations).
+pub fn big_divmod(a: BigU, b: BigU) -> (BigU, BigU) fails { ChefError } {
+    if big_is_zero(b) { fail chef_err("division by zero") }
+    if big_cmp(a, b) < 0 { return (big_zero(), big_clone(a)) }
+    let n = b.limbs.len()
+    if n == 1 {
+        let pair = big_div_u32(a, b.limbs[0])?
+        return (pair.0, big_from_u64(pair.1.to_u64()))
+    }
+
+    // Normalize divisor so top bit of v[n - 1] is set.
+    let v_top = b.limbs[n - 1]
+    let sh: u32 = 0
+    while (v_top & 0x80000000) == 0 {
+        v_top <<= 1
+        sh += 1
+    }
+    let vn: Vec<u32> = Vec.with_capacity(n)
+    if sh == 0 {
+        for i in 0..n { vn.push(b.limbs[i]) }
+    } else {
+        let carry: u32 = 0
+        for i in 0..n {
+            let w = b.limbs[i]
+            vn.push((w << sh) | carry)
+            carry = w >> (32 - sh)
+        }
+    }
+
+    let a_len = a.limbs.len()
+    let m = a_len - n
+    let un: Vec<u32> = Vec.with_capacity(a_len + 1)
+    if sh == 0 {
+        for i in 0..a_len { un.push(a.limbs[i]) }
+        un.push(0)
+    } else {
+        let carry: u32 = 0
+        for i in 0..a_len {
+            let w = a.limbs[i]
+            un.push((w << sh) | carry)
+            carry = w >> (32 - sh)
+        }
+        un.push(carry)
+    }
+
+    let q_limbs: Vec<u32> = Vec.with_capacity(m + 1)
+    for _ in 0..(m + 1) { q_limbs.push(0) }
+    let base: u64 = 0x100000000u64
+    let v_hi = vn[n - 1].to_u64()
+    let v_hi2 = vn[n - 2].to_u64()
+
+    let j = m + 1
+    while j > 0 {
+        j -= 1
+        let two: u64 = (un[j + n].to_u64() << 32) | un[j + n - 1].to_u64()
+        let qhat: u64 = two / v_hi
+        let rhat: u64 = two % v_hi
+        if qhat >= base {
+            qhat = base - 1
+            rhat = two - qhat * v_hi
+        }
+        while rhat < base && qhat * v_hi2 > (rhat << 32) + un[j + n - 2].to_u64() {
+            qhat -= 1
+            rhat += v_hi
+        }
+
+        // Multiply and subtract: un[j..=j+n] -= qhat * vn[0..n]
+        let borrow: i64 = 0
+        let k_carry: u64 = 0
+        for i in 0..n {
+            let prod = qhat * vn[i].to_u64() + k_carry
+            k_carry = prod >> 32
+            let sub = (prod & 0xffffffff).to_i64()
+            let diff = un[j + i].to_i64() - sub - borrow
+            if diff < 0 {
+                un[j + i] = (diff + 0x100000000).to_u32()
+                borrow = 1
+            } else {
+                un[j + i] = diff.to_u32()
+                borrow = 0
+            }
+        }
+        let top_diff = un[j + n].to_i64() - k_carry.to_i64() - borrow
+        if top_diff < 0 {
+            // Overestimated by 1: decrement qhat and add vn back
+            qhat -= 1
+            let add_carry: u64 = 0
+            for i in 0..n {
+                let sum = un[j + i].to_u64() + vn[i].to_u64() + add_carry
+                un[j + i] = (sum & 0xffffffff).to_u32()
+                add_carry = sum >> 32
+            }
+            un[j + n] = (top_diff + 0x100000000 + add_carry.to_i64()).to_u32()
+        } else {
+            un[j + n] = top_diff.to_u32()
+        }
+        q_limbs[j] = qhat.to_u32()
+    }
+
+    // Un-normalize remainder un[0..n] >> sh
+    let r_limbs: Vec<u32> = Vec.with_capacity(n)
+    if sh == 0 {
+        for i in 0..n { r_limbs.push(un[i]) }
+    } else {
+        for i in 0..n {
+            let next_lo: u32 = if i + 1 < n { un[i + 1] << (32 - sh) } else { 0 }
+            r_limbs.push((un[i] >> sh) | next_lo)
+        }
+    }
+    let q = BigU { limbs: q_limbs }
+    let r = BigU { limbs: r_limbs }
+    big_trim(mut q)
+    big_trim(mut r)
+    (q, r)
+}
+
+pub fn big_mod(a: BigU, m: BigU) -> BigU fails { ChefError } {
+    big_divmod(a, m)?.1
+}
+
+pub fn big_mod_pow(base: BigU, exp: BigU, modulus: BigU) -> BigU fails { ChefError } {
+    if big_is_zero(modulus) { fail chef_err("modulus cannot be zero") }
+    if big_is_one(modulus) { return big_zero() }
+    let res = big_from_u64(1)
+    let b = big_mod(base, modulus)?
+    let nbits = big_bit_len(exp)
+    for i in 0..nbits {
+        if big_bit(exp, i) {
+            res = big_mod(big_mul(res, b), modulus)?
+        }
+        if i + 1 < nbits {
+            b = big_mod(big_mul(b, b), modulus)?
+        }
+    }
+    res
+}
+
+pub fn big_gcd(a: BigU, b: BigU) -> BigU fails { ChefError } {
+    let x = big_clone(a)
+    let y = big_clone(b)
+    while !big_is_zero(y) {
+        let r = big_mod(x, y)?
+        x = y
+        y = r
+    }
+    x
+}
+
+/// Signed BigInt solely for Extended GCD and Modular Inverse.
+pub struct BigI {
+    pub neg: bool
+    pub mag: BigU
+}
+
+pub fn bigi_from_u(move u: BigU) -> BigI { BigI { neg: false, mag: u } }
+
+pub fn bigi_sub(a: BigI, b: BigI) -> BigI fails { ChefError } {
+    if a.neg == b.neg {
+        let c = big_cmp(a.mag, b.mag)
+        if c == 0 { return BigI { neg: false, mag: big_zero() } }
+        if c > 0 { return BigI { neg: a.neg, mag: big_sub(a.mag, b.mag)? } }
+        return BigI { neg: !a.neg, mag: big_sub(b.mag, a.mag)? }
+    }
+    BigI { neg: a.neg, mag: big_add(a.mag, b.mag) }
+}
+
+pub fn bigi_mul(a: BigI, b: BigI) -> BigI {
+    let m = big_mul(a.mag, b.mag)
+    let neg = if big_is_zero(m) { false } else { a.neg != b.neg }
+    BigI { neg, mag: m }
+}
+
+/// Returns (gcd, x, y) such that a*x + b*y = gcd.
+pub fn big_egcd(a: BigU, b: BigU) -> (BigU, BigI, BigI) fails { ChefError } {
+    let old_r = big_clone(a)
+    let r = big_clone(b)
+    let old_s = bigi_from_u(big_from_u64(1))
+    let s = bigi_from_u(big_zero())
+    let old_t = bigi_from_u(big_zero())
+    let t = bigi_from_u(big_from_u64(1))
+    while !big_is_zero(r) {
+        let dm = big_divmod(old_r, r)?
+        let q = bigi_from_u(dm.0)
+        old_r = r; r = dm.1
+        let ns = bigi_sub(old_s, bigi_mul(q, s))?
+        old_s = s; s = ns
+        let nt = bigi_sub(old_t, bigi_mul(q, t))?
+        old_t = t; t = nt
+    }
+    (old_r, old_s, old_t)
+}
+
+pub fn big_mod_inv(a: BigU, m: BigU) -> BigU fails { ChefError } {
+    if big_is_zero(m) { fail chef_err("modulus cannot be zero") }
+    let res = big_egcd(a, m)?
+    if !big_is_one(res.0) { fail chef_err("modular inverse does not exist (gcd != 1)") }
+    let x = res.1
+    if x.neg {
+        let rm = big_mod(x.mag, m)?
+        if big_is_zero(rm) { big_zero() } else { big_sub(m, rm)? }
+    } else {
+        big_mod(x.mag, m)?
+    }
+}
+
+pub const SMALL_PRIMES: [u32; 303] = [
+    2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,
+    73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,
+    179,181,191,193,197,199,211,223,227,229,233,239,241,251,257,263,269,271,277,281,
+    283,293,307,311,313,317,331,337,347,349,353,359,367,373,379,383,389,397,401,409,
+    419,421,431,433,439,443,449,457,461,463,467,479,487,491,499,503,509,521,523,541,
+    547,557,563,569,571,577,587,593,599,601,607,613,617,619,631,641,643,647,653,659,
+    661,673,677,683,691,701,709,719,727,733,739,743,751,757,761,769,773,787,797,809,
+    811,821,823,827,829,839,853,857,859,863,877,881,883,887,907,911,919,929,937,941,
+    947,953,967,971,977,983,991,997,1009,1013,1019,1021,1031,1033,1039,1049,1051,1061,1063,1069,
+    1087,1091,1093,1097,1103,1109,1117,1123,1129,1151,1153,1163,1171,1181,1187,1193,1201,1213,1217,1223,
+    1229,1231,1237,1249,1259,1277,1279,1283,1289,1291,1297,1301,1303,1307,1319,1321,1327,1361,1367,1373,
+    1381,1399,1409,1423,1427,1429,1433,1439,1447,1451,1453,1459,1471,1481,1483,1487,1489,1493,1499,1511,
+    1523,1531,1543,1549,1553,1559,1567,1571,1579,1583,1597,1601,1607,1609,1613,1619,1621,1627,1637,1657,
+    1663,1667,1669,1693,1697,1699,1709,1721,1723,1733,1741,1747,1753,1759,1777,1783,1787,1789,1801,1811,
+    1823,1831,1847,1861,1867,1871,1873,1877,1879,1889,1901,1907,1913,1931,1933,1949,1951,1973,1979,1987,
+    1993,1997,1999,
+]
+
+pub fn big_rem_u32(a: BigU, d: u32) -> u32 {
+    if d == 0 { return 0 }
+    let rem: u64 = 0
+    let du = d.to_u64()
+    let i = a.limbs.len()
+    while i > 0 {
+        i -= 1
+        rem = ((rem << 32) | a.limbs[i].to_u64()) % du
+    }
+    rem.to_u32()
+}
+
+priv fn big_mul_add_u32_in_place(mut a: BigU, m: u32, add: u32) {
+    if m == 0 || a.limbs.len() == 0 {
+        a.limbs.clear()
+        if add > 0 { a.limbs.push(add) }
+        return
+    }
+    let carry: u64 = add.to_u64()
+    let mu = m.to_u64()
+    for i in 0..a.limbs.len() {
+        let cur = a.limbs[i].to_u64() * mu + carry
+        a.limbs[i] = (cur & 0xffffffff).to_u32()
+        carry = cur >> 32
+    }
+    if carry > 0 { a.limbs.push(carry.to_u32()) }
+}
+
+priv fn big_div_u32_in_place(mut a: BigU, d: u32) -> u32 {
+    let rem: u64 = 0
+    let du = d.to_u64()
+    let i = a.limbs.len()
+    while i > 0 {
+        i -= 1
+        let cur = (rem << 32) | a.limbs[i].to_u64()
+        a.limbs[i] = (cur / du).to_u32()
+        rem = cur % du
+    }
+    big_trim(mut a)
+    rem.to_u32()
+}
+
+pub fn big_from_be_bytes(data: [u8]) -> BigU {
+    if data.len() == 0 { return big_zero() }
+    let limbs: Vec<u32> = Vec.with_capacity((data.len() + 3) / 4)
+    let end = data.len()
+    while end > 0 {
+        let start = if end > 4 { end - 4 } else { 0 }
+        let w: u32 = 0
+        for p in start..end {
+            w = (w << 8) | data[p].to_u32()
+        }
+        limbs.push(w)
+        end = start
+    }
+    let res = BigU { limbs }
+    big_trim(mut res)
+    res
+}
+
+pub fn big_to_be_bytes(a: BigU) -> Vec<u8> {
+    if big_is_zero(a) { return [0] }
+    let tmp = std.bytes.Bytes.new()
+    let top = a.limbs[a.limbs.len() - 1]
+    let started = false
+    for s in 0..4u64 {
+        let byte = ((top >> ((3 - s) * 8).to_u32()) & 0xff).to_u8()
+        if started || byte != 0 { tmp.push_byte(byte); started = true }
+    }
+    let i = a.limbs.len() - 1
+    while i > 0 {
+        i -= 1
+        let w = a.limbs[i]
+        tmp.push_u32_be(w)
+    }
+    tmp.into_vec()
+}
+
+pub fn big_to_be_fixed(a: BigU, size: u64) -> Vec<u8> fails { ChefError } {
+    let raw = big_to_be_bytes(a)
+    if raw.len() > size { fail chef_err("big integer exceeds $size bytes") }
+    let out = std.bytes.Bytes.with_capacity(size)
+    for _ in 0..(size - raw.len()) { out.push_byte(0) }
+    out.push_bytes(raw)
+    out.into_vec()
+}
+
+pub fn big_from_le_bytes(data: [u8]) -> BigU {
+    if data.len() == 0 { return big_zero() }
+    let limbs: Vec<u32> = Vec.with_capacity((data.len() + 3) / 4)
+    let pos: u64 = 0
+    while pos < data.len() {
+        let end = if pos + 4 < data.len() { pos + 4 } else { data.len() }
+        let w: u32 = 0
+        for p in pos..end {
+            w |= data[p].to_u32() << ((p - pos) * 8).to_u32()
+        }
+        limbs.push(w)
+        pos = end
+    }
+    let res = BigU { limbs }
+    big_trim(mut res)
+    res
+}
+
+pub fn big_to_le_bytes(a: BigU) -> Vec<u8> {
+    let be = big_to_be_bytes(a)
+    let out = std.bytes.Bytes.with_capacity(be.len())
+    let i = be.len()
+    while i > 0 { i -= 1; out.push_byte(be[i]) }
+    out.into_vec()
+}
+
+pub fn big_from_dec(s: str) -> BigU fails { ChefError } {
+    let t = s.trim()
+    if t.is_empty() { fail usage_err("empty integer") }
+    if t.starts_with("0x") || t.starts_with("0X") { return big_from_hex(t[2..t.len()])? }
+    let acc = BigU { limbs: Vec.with_capacity((t.len() / 9) + 1) }
+    let chunk_val: u32 = 0
+    let chunk_mul: u32 = 1
+    let ndig: u64 = 0
+    let saw_digit = false
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == '_' || c == ' ' { continue }
+        if c < '0' || c > '9' { fail usage_err("invalid decimal digit in '$t'") }
+        saw_digit = true
+        chunk_val = chunk_val * 10 + (c - '0').to_u32()
+        chunk_mul *= 10
+        ndig += 1
+        if ndig == 9 {
+            big_mul_add_u32_in_place(mut acc, chunk_mul, chunk_val)
+            chunk_val = 0; chunk_mul = 1; ndig = 0
+        }
+    }
+    if !saw_digit { fail usage_err("empty integer") }
+    if ndig > 0 {
+        big_mul_add_u32_in_place(mut acc, chunk_mul, chunk_val)
+    }
+    big_trim(mut acc)
+    acc
+}
+
+pub fn big_from_hex(s: str) -> BigU fails { ChefError } {
+    let t = s.trim()
+    if t.starts_with("0x") || t.starts_with("0X") { t = t[2..t.len()].clone() }
+    if t.is_empty() { fail usage_err("empty hex integer") }
+    let clean = std.bytes.Bytes.new()
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == ' ' || c == ':' || c == '_' || c == '\n' || c == '\r' { continue }
+        if std.enc.hex_nibble(c) is .None { fail usage_err("invalid hex digit in '$t'") }
+        clean.push_byte(c)
+    }
+    let hex_s = clean.into_str_lossy()
+    if hex_s.len() % 2 == 1 { hex_s = "0$hex_s" }
+    let raw = from_hex(hex_s, HexDecodeOptions { delimiter: .None })?
+    big_from_be_bytes(raw)
+}
+
+pub fn big_to_dec(a: BigU) -> str fails { ChefError } {
+    if big_is_zero(a) { return "0" }
+    let cur = big_clone(a)
+    let chunks: Vec<u32> = Vec.with_capacity(cur.limbs.len() + 2)
+    while !big_is_zero(cur) {
+        chunks.push(big_div_u32_in_place(mut cur, 1_000_000_000))
+    }
+    let out = std.bytes.Bytes.with_capacity(chunks.len() * 9)
+    let i = chunks.len() - 1
+    out.push_u64(chunks[i].to_u64())
+    while i > 0 {
+        i -= 1
+        let cv = chunks[i]
+        let tmp: [u8; 9] = ['0'; 9]
+        let v = cv
+        let pos: u64 = 9
+        while pos > 0 {
+            pos -= 1
+            tmp[pos] = '0' + (v % 10).to_u8()
+            v /= 10
+        }
+        out.push_bytes(tmp)
+    }
+    out.into_str_lossy()
+}
+
+pub fn big_to_hex(a: BigU) -> str {
+    std.enc.hex_str_in(big_to_be_bytes(a), .Lower)
+}
+
+pub fn bigi_to_dec(x: BigI) -> str fails { ChefError } {
+    let mag = big_to_dec(x.mag)?
+    if x.neg && mag != "0" { "-$mag" } else { mag }
+}
+
+/// Miller-Rabin primality test (small prime trial up to 1999 + deterministic/witness bases).
+pub fn big_is_probable_prime(n: BigU, rounds: u64) -> bool needs { std.sys.Random } fails { ChefError } {
+    if n.limbs.len() == 0 { return false }
+    if n.limbs.len() == 1 && n.limbs[0] < 2 { return false }
+    for p in SMALL_PRIMES {
+        if n.limbs.len() == 1 && n.limbs[0] == p { return true }
+        if big_rem_u32(n, p) == 0 { return false }
+    }
+    if n.limbs.len() == 1 && n.limbs[0] < 2000 * 2000 { return true }
+    let two = big_from_u64(2)
+    let one = big_from_u64(1)
+    let n_minus_1 = big_sub(n, one)?
+    let d = big_clone(n_minus_1)
+    let s: u64 = 0
+    while big_is_even(d) { d = big_shr1(d); s += 1 }
+    let det: [u32; 7] = [2, 3, 5, 7, 11, 13, 17]
+    let total = if rounds > 7 { rounds } else { 7 }
+    for r in 0..total {
+        let a: BigU = if r < 7 {
+            big_from_u64(det[r].to_u64())
+        } else {
+            let nbytes = (big_bit_len(n) + 7) / 8
+            let rnd = try { std.sys.Random.bytes(nbytes)? } catch { std.os.Errno { code } => fail chef_err("rng failed ($code)") }
+            let cand = big_mod(big_from_be_bytes(rnd), big_sub(n, big_from_u64(3))?)?
+            big_add(cand, two)
+        }
+        if big_cmp(a, n_minus_1) >= 0 { continue }
+        let x = big_mod_pow(a, d, n)?
+        if big_is_one(x) || big_cmp(x, n_minus_1) == 0 { continue }
+        let composite = for _ in 1..s {
+            x = big_mod(big_mul(x, x), n)?
+            if big_cmp(x, n_minus_1) == 0 { break false }
+        } else {
+            true
+        }
+        if composite { return false }
+    }
+    true
+}
+
+pub fn big_random_prime(bits: u64) -> BigU needs { std.sys.Random } fails { ChefError } {
+    if bits < 8 || bits > 1024 { fail usage_err("prime bit length must be 8..=1024") }
+    let nbytes = (bits + 7) / 8
+    let top_bit = (bits - 1) % 8
+    let top_mask: u8 = if top_bit == 7 { 0xffu8 } else { (1u8 << (top_bit + 1).to_u8()) - 1 }
+    let top_set: u8 = 1u8 << top_bit.to_u8()
+    let win_odds: u64 = 2048
+    let sieve: Vec<bool> = Vec.filled(win_odds, false)
+    for _ in 0..200u64 {
+        let raw = try { std.sys.Random.bytes(nbytes)? } catch { std.os.Errno { code } => fail chef_err("rng failed ($code)") }
+        raw[0] = (raw[0] & top_mask) | top_set
+        raw[nbytes - 1] |= 1
+        let base = big_from_be_bytes(raw)
+        for j in 0..win_odds { sieve[j] = false }
+        for pi in 1..SMALL_PRIMES.len() {
+            let p = SMALL_PRIMES[pi].to_u64()
+            let rem = big_rem_u32(base, SMALL_PRIMES[pi]).to_u64()
+            let inv2 = (p + 1) / 2
+            let j: u64 = if rem == 0 { 0 } else { ((p - rem) * inv2) % p }
+            while j < win_odds {
+                if !(base.limbs.len() == 1 && base.limbs[0].to_u64() + j * 2 == p) {
+                    sieve[j] = true
+                }
+                j += p
+            }
+        }
+        for j in 0..win_odds {
+            if sieve[j] { continue }
+            let cand = big_clone(base)
+            if j > 0 { big_mul_add_u32_in_place(mut cand, 1, (j * 2).to_u32()) }
+            if big_bit_len(cand) != bits { break }
+            if big_is_probable_prime(cand, 12)? { return cand }
+        }
+    }
+    fail chef_err("failed to find prime of $bits bits")
+}

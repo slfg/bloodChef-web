@@ -1,0 +1,251 @@
+namespace bloodchef
+
+@derive(Copy)
+pub struct BaseOptions {
+    pub from_radix: u64 = 10
+    pub to_radix: u64 = 16
+    pub bytes_mode: bool = false
+    pub decode: bool = false
+    pub upper: bool = false
+}
+
+priv fn digit_val_radix(b: u8, radix: u64) -> Option<u64> {
+    let v: u64 = if b >= '0' && b <= '9' {
+        (b - '0').to_u64()
+    } else if b >= 'a' && b <= 'z' {
+        (b - 'a').to_u64() + 10
+    } else if b >= 'A' && b <= 'Z' {
+        (b - 'A').to_u64() + 10
+    } else {
+        return .None
+    }
+    if v < radix { .Some(v) } else { .None }
+}
+
+priv fn digit_char_radix(v: u64, upper: bool) -> u8 {
+    if v < 10 {
+        '0' + v.to_u8()
+    } else if upper {
+        'A' + (v - 10).to_u8()
+    } else {
+        'a' + (v - 10).to_u8()
+    }
+}
+
+priv fn radix_chunk_params(radix: u64) -> (u64, u64) {
+    // Returns (chunk_digits, radix^chunk_digits) with radix^chunk_digits <= 0xffffffff.
+    let mult: u64 = 1
+    let chunk: u64 = 0
+    while mult <= 0xffffffffu64 / radix {
+        mult *= radix
+        chunk += 1
+    }
+    (chunk, mult)
+}
+
+priv fn convert_digits(digits: [u8], in_base: u64, out_base: u64) -> Vec<u8> {
+    // Skip leading zeros so chunking operates only on significant digits.
+    let start: u64 = 0
+    while start < digits.len() && digits[start] == 0 {
+        start += 1
+    }
+    if start == digits.len() {
+        return [0]
+    }
+    let sig = digits[start..]
+
+    // Phase 1: convert big-endian base-`in_base` digits into little-endian base-2^32 limbs.
+    let limbs: Vec<u32> = []
+    if in_base == 256 {
+        limbs = Vec.with_capacity((sig.len() + 3) / 4)
+        let pos = sig.len()
+        while pos > 0 {
+            let take = if pos >= 4 { 4 } else { pos }
+            let lo = pos - take
+            let v: u32 = 0
+            for k in lo..pos {
+                v = (v << 8) | sig[k].to_u32()
+            }
+            limbs.push(v)
+            pos = lo
+        }
+    } else {
+        let (in_chunk, _) = radix_chunk_params(in_base)
+        let i: u64 = 0
+        while i < sig.len() {
+            let end = if i + in_chunk < sig.len() { i + in_chunk } else { sig.len() }
+            let val: u64 = 0
+            let mult: u64 = 1
+            for k in i..end {
+                val = val * in_base + sig[k].to_u64()
+                mult *= in_base
+            }
+            let carry = val
+            for limb in mut limbs {
+                let cur = limb.to_u64() * mult + carry
+                limb = (cur & 0xffffffffu64).to_u32()
+                carry = cur >> 32
+            }
+            while carry > 0 {
+                limbs.push((carry & 0xffffffffu64).to_u32())
+                carry >>= 32
+            }
+            i = end
+        }
+    }
+
+    // Phase 2: convert little-endian base-2^32 limbs into big-endian base-`out_base` digits.
+    let out_le: Vec<u8> = []
+    if out_base == 256 {
+        out_le = Vec.with_capacity(limbs.len() * 4)
+        for i in 0..limbs.len() {
+            let w = limbs[i]
+            if i + 1 < limbs.len() {
+                out_le.push((w & 0xff).to_u8())
+                out_le.push(((w >> 8) & 0xff).to_u8())
+                out_le.push(((w >> 16) & 0xff).to_u8())
+                out_le.push(((w >> 24) & 0xff).to_u8())
+            } else {
+                while w > 0 {
+                    out_le.push((w & 0xff).to_u8())
+                    w >>= 8
+                }
+            }
+        }
+    } else {
+        let (out_chunk, out_mult) = radix_chunk_params(out_base)
+        while limbs.len() > 0 {
+            let rem: u64 = 0
+            let j = limbs.len()
+            while j > 0 {
+                j -= 1
+                let cur = (rem << 32) | limbs[j].to_u64()
+                limbs[j] = (cur / out_mult).to_u32()
+                rem = cur % out_mult
+            }
+            while limbs.len() > 0 && limbs[limbs.len() - 1] == 0 {
+                let _ = limbs.pop() ?? 0
+            }
+            if limbs.len() > 0 {
+                for _ in 0..out_chunk {
+                    out_le.push((rem % out_base).to_u8())
+                    rem /= out_base
+                }
+            } else {
+                while rem > 0 {
+                    out_le.push((rem % out_base).to_u8())
+                    rem /= out_base
+                }
+            }
+        }
+    }
+    if out_le.len() == 0 {
+        return [0]
+    }
+    let res: Vec<u8> = Vec.with_capacity(out_le.len())
+    let idx = out_le.len()
+    while idx > 0 {
+        idx -= 1
+        res.push(out_le[idx])
+    }
+    res
+}
+
+/// Arbitrary-precision radix conversion (bases 2..=36), plus raw bytes <-> base-N.
+pub fn run_base(input: [u8], opts: BaseOptions) -> Vec<u8> fails { ChefError } {
+    if opts.from_radix < 2 || opts.from_radix > 36 {
+        fail usage_err("from-radix must be between 2 and 36")
+    }
+    if opts.to_radix < 2 || opts.to_radix > 36 {
+        fail usage_err("to-radix must be between 2 and 36")
+    }
+
+    if opts.bytes_mode {
+        if !opts.decode {
+            if input.len() == 0 {
+                return []
+            }
+            let zeros: u64 = 0
+            while zeros < input.len() && input[zeros] == 0 { zeros += 1 }
+            let digits = convert_digits(input[zeros..], 256, opts.to_radix)
+            let out = std.bytes.Bytes.with_capacity(zeros + digits.len())
+            for _ in 0..zeros { out.push_byte('0') }
+            if zeros < input.len() {
+                for i in 0..digits.len() {
+                    out.push_byte(digit_char_radix(digits[i].to_u64(), opts.upper))
+                }
+            }
+            return out.into_vec()
+        }
+        // decode base-N text back to big-endian raw bytes
+        let text = (try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => fail chef_err("invalid UTF-8 base input") }).trim()
+        if text.is_empty() {
+            return []
+        }
+        let zeros: u64 = 0
+        while zeros < text.len() && text.byte(zeros) == '0' { zeros += 1 }
+        let in_digits: Vec<u8> = []
+        for i in zeros..text.len() {
+            let b = text.byte(i)
+            if is_ascii_ws(b) || b == '_' { continue }
+            let .Some(v) = digit_val_radix(b, opts.from_radix) else {
+                fail chef_err("invalid base-${opts.from_radix} digit at byte $i")
+            }
+            in_digits.push(v.to_u8())
+        }
+        let out = std.bytes.Bytes.with_capacity(zeros + in_digits.len())
+        for _ in 0..zeros { out.push_byte(0) }
+        if in_digits.len() > 0 {
+            let raw = convert_digits(in_digits, opts.from_radix, 256)
+            out.push_bytes(raw)
+        }
+        return out.into_vec()
+    }
+
+    let raw = try {
+        std.text.from_utf8_slice(input)?
+    } catch {
+        std.Malformed { .. } => fail chef_err("base conversion expects UTF-8 numeric text (use --bytes for raw bytes)"),
+    }
+    let text = raw.trim()
+    if text.is_empty() {
+        fail chef_err("empty input for base conversion")
+    }
+    let neg = false
+    let start: u64 = 0
+    if text.byte(0) == '-' {
+        neg = true
+        start = 1
+    } else if text.byte(0) == '+' {
+        start = 1
+    }
+    if opts.from_radix == 16 && text.len() - start >= 2 && text.byte(start) == '0' && (text.byte(start + 1) == 'x' || text.byte(start + 1) == 'X') {
+        start += 2
+    } else if opts.from_radix == 2 && text.len() - start >= 2 && text.byte(start) == '0' && (text.byte(start + 1) == 'b' || text.byte(start + 1) == 'B') {
+        start += 2
+    } else if opts.from_radix == 8 && text.len() - start >= 2 && text.byte(start) == '0' && (text.byte(start + 1) == 'o' || text.byte(start + 1) == 'O') {
+        start += 2
+    }
+    let in_digits: Vec<u8> = []
+    for i in start..text.len() {
+        let b = text.byte(i)
+        if b == '_' || is_ascii_ws(b) { continue }
+        let .Some(v) = digit_val_radix(b, opts.from_radix) else {
+            fail chef_err("invalid base-${opts.from_radix} digit at byte $i")
+        }
+        in_digits.push(v.to_u8())
+    }
+    if in_digits.len() == 0 {
+        fail chef_err("no valid digits found for base ${opts.from_radix}")
+    }
+    let out_digits = convert_digits(in_digits, opts.from_radix, opts.to_radix)
+    let is_zero = out_digits.len() == 1 && out_digits[0] == 0
+    let out = std.bytes.Bytes.with_capacity(out_digits.len() + 2)
+    if neg && !is_zero {
+        out.push_byte('-')
+    }
+    for i in 0..out_digits.len() {
+        out.push_byte(digit_char_radix(out_digits[i].to_u64(), opts.upper))
+    }
+    out.into_vec()
+}

@@ -1,0 +1,201 @@
+namespace bloodchef
+
+@derive(Copy, Eq)
+pub enum KdfMode {
+    Pbkdf2
+    Hkdf
+    Evp
+}
+
+@derive(Copy, Eq)
+pub enum KdfAlgo {
+    Md5
+    Sha1
+    Sha256
+    Sha384
+    Sha512
+}
+
+pub struct KdfOptions {
+    pub mode: KdfMode = .Pbkdf2
+    pub algo: KdfAlgo = .Sha256
+    pub salt: str = ""
+    pub salt_format: KeyFormat = .Utf8
+    pub info: str = ""
+    pub info_format: KeyFormat = .Utf8
+    pub iterations: u64 = 10000
+    pub out_len: u64 = 32
+    pub iv_len: u64 = 16
+    pub raw: bool = false
+    pub json: bool = false
+}
+
+priv fn pbkdf2_derive(password: [u8], salt: [u8], iterations: u64, dk_len: u64, algo: KdfAlgo) -> Vec<u8> fails { ChefError } {
+    if iterations == 0 {
+        fail usage_err("pbkdf2 iterations must be >= 1")
+    }
+    if dk_len == 0 {
+        fail usage_err("kdf output length must be >= 1")
+    }
+    let hlen: u64 = match algo {
+        .Sha1 => 20,
+        .Sha256 => 32,
+        .Sha384 => 48,
+        .Sha512 => 64,
+        .Md5 => fail usage_err("MD5 is not supported for PBKDF2"),
+    }
+    let blocks = (dk_len + hlen - 1) / hlen
+    let dk = std.bytes.Bytes.with_capacity(dk_len + hlen)
+    // Reuse a single salt+counter buffer across blocks and fixed stack arrays per iteration.
+    let init_buf: Vec<u8> = Vec.with_capacity(salt.len() + 4)
+    for i in 0..salt.len() { init_buf.push(salt[i]) }
+    init_buf.push(0); init_buf.push(0); init_buf.push(0); init_buf.push(0)
+    let sl = salt.len()
+    for b in 1..(blocks + 1) {
+        let bv = b.to_u32()
+        init_buf[sl] = ((bv >> 24) & 0xff).to_u8()
+        init_buf[sl + 1] = ((bv >> 16) & 0xff).to_u8()
+        init_buf[sl + 2] = ((bv >> 8) & 0xff).to_u8()
+        init_buf[sl + 3] = (bv & 0xff).to_u8()
+        match algo {
+            .Sha1 => {
+                let u = std.crypto.hmac_sha1(password, init_buf)
+                let t = u
+                for _ in 1..iterations {
+                    u = std.crypto.hmac_sha1(password, u)
+                    for j in 0..20u64 { t[j] ^= u[j] }
+                }
+                dk.push_bytes(t)
+            }
+            .Sha256 => {
+                let u = std.crypto.hmac_sha256(password, init_buf)
+                let t = u
+                for _ in 1..iterations {
+                    u = std.crypto.hmac_sha256(password, u)
+                    for j in 0..32u64 { t[j] ^= u[j] }
+                }
+                dk.push_bytes(t)
+            }
+            .Sha384 => {
+                let u = std.crypto.hmac_sha384(password, init_buf)
+                let t = u
+                for _ in 1..iterations {
+                    u = std.crypto.hmac_sha384(password, u)
+                    for j in 0..48u64 { t[j] ^= u[j] }
+                }
+                dk.push_bytes(t)
+            }
+            .Sha512 => {
+                let u = std.crypto.hmac_sha512(password, init_buf)
+                let t = u
+                for _ in 1..iterations {
+                    u = std.crypto.hmac_sha512(password, u)
+                    for j in 0..64u64 { t[j] ^= u[j] }
+                }
+                dk.push_bytes(t)
+            }
+            .Md5 => fail usage_err("MD5 is not supported for PBKDF2"),
+        }
+    }
+    let full = dk.into_vec()
+    full.slice(0, dk_len)
+}
+
+priv fn evp_hash_into(algo: KdfAlgo, data: [u8], mut buf: [u8; 64]) -> u64 {
+    match algo {
+        .Md5 => { let h = std.crypto.md5(data); for i in 0..16u64 { buf[i] = h[i] }; 16 }
+        .Sha1 => { let h = std.crypto.sha1(data); for i in 0..20u64 { buf[i] = h[i] }; 20 }
+        .Sha256 => { let h = std.crypto.sha256(data); for i in 0..32u64 { buf[i] = h[i] }; 32 }
+        .Sha384 => { let h = std.crypto.sha384(data); for i in 0..48u64 { buf[i] = h[i] }; 48 }
+        .Sha512 => { let h = std.crypto.sha512(data); for i in 0..64u64 { buf[i] = h[i] }; 64 }
+    }
+}
+
+priv fn decode_opt_bytes(raw: str, fmt: KeyFormat, label: str) -> Vec<u8> fails { ChefError } {
+    if raw.is_empty() {
+        return []
+    }
+    decode_key_any(raw, fmt, label)?
+}
+
+/// PBKDF2 (RFC 8018), HKDF (RFC 5869), and OpenSSL EVP_BytesToKey key derivation.
+/// Note: Blood's pre-alpha std.crypto is unaudited — for analysis/CTFs only.
+pub fn run_kdf(input: [u8], opts: KdfOptions) -> Vec<u8> fails { ChefError } {
+    let salt = decode_opt_bytes(opts.salt, opts.salt_format, "kdf salt")?
+
+    match opts.mode {
+        .Pbkdf2 => {
+            let dk = pbkdf2_derive(input, salt, opts.iterations, opts.out_len, opts.algo)?
+            if opts.raw {
+                return dk
+            }
+            let hex = std.enc.hex_str_in(dk, .Lower)
+            std.bytes.of_str("$hex\n")
+        }
+        .Hkdf => {
+            let info = decode_opt_bytes(opts.info, opts.info_format, "hkdf info")?
+            let okm: Vec<u8> = match opts.algo {
+                .Sha256 => {
+                    let prk = std.crypto.hkdf_sha256_extract(salt, input)
+                    try { std.crypto.hkdf_sha256_expand(prk, info, opts.out_len)? } catch { _ => fail chef_err("hkdf-sha256 expand failed (invalid length)") }
+                }
+                .Sha384 => {
+                    let prk = std.crypto.hkdf_sha384_extract(salt, input)
+                    try { std.crypto.hkdf_sha384_expand(prk, info, opts.out_len)? } catch { _ => fail chef_err("hkdf-sha384 expand failed (invalid length)") }
+                }
+                .Sha512 => {
+                    let prk = std.crypto.hkdf_sha512_extract(salt, input)
+                    try { std.crypto.hkdf_sha512_expand(prk, info, opts.out_len)? } catch { _ => fail chef_err("hkdf-sha512 expand failed (invalid length)") }
+                }
+                _ => fail usage_err("HKDF supports sha256, sha384, or sha512"),
+            }
+            if opts.raw {
+                return okm
+            }
+            let hex = std.enc.hex_str_in(okm, .Lower)
+            std.bytes.of_str("$hex\n")
+        }
+        .Evp => {
+            let eff_algo = opts.algo
+            let eff_salt = if salt.len() == 0 && input.len() >= 16 {
+                // Allow OpenSSL "Salted__" blob check only if salt not explicitly provided?
+                // Keep input as password unless user explicitly supplies --salt.
+                salt
+            } else {
+                salt
+            }
+            let total = opts.out_len + opts.iv_len
+            let derived = std.bytes.Bytes.with_capacity(total + 64)
+            let prev: [u8; 64] = [0; 64]
+            let prev_len: u64 = 0
+            let d: [u8; 64] = [0; 64]
+            while derived.len() < total {
+                let block = std.bytes.Bytes.with_capacity(prev_len + input.len() + eff_salt.len())
+                if prev_len > 0 { block.push_bytes(prev[0..prev_len]) }
+                block.push_bytes(input)
+                if eff_salt.len() > 0 { block.push_bytes(eff_salt) }
+                let dlen = evp_hash_into(eff_algo, block, mut d)
+                for _ in 1..opts.iterations {
+                    let next_d: [u8; 64] = [0; 64]
+                    dlen = evp_hash_into(eff_algo, d[0..dlen], mut next_d)
+                    for j in 0..dlen { d[j] = next_d[j] }
+                }
+                derived.push_bytes(d[0..dlen])
+                for j in 0..dlen { prev[j] = d[j] }
+                prev_len = dlen
+            }
+            let full = derived.into_vec()
+            let key = full[0..opts.out_len]
+            let iv = full[opts.out_len..total]
+            if opts.raw {
+                return full.slice(0, total)
+            }
+            let khex = std.enc.hex_str_in(key, .Lower)
+            let ivhex = std.enc.hex_str_in(iv, .Lower)
+            if opts.json {
+                return std.bytes.of_str("{\"key\":\"$khex\",\"iv\":\"$ivhex\"}\n")
+            }
+            std.bytes.of_str("key=$khex\niv=$ivhex\n")
+        }
+    }
+}

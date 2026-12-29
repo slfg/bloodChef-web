@@ -1,0 +1,1051 @@
+namespace bloodchef
+
+// Pre-allocated theme palette in linear RGBA (ui.Color stores linear channels).
+struct Palette {
+    bg: ui.Color
+    pane_bg: ui.Color
+    header_bg: ui.Color
+    card_bg: ui.Color
+    card_hover: ui.Color
+    input_bg: ui.Color
+    border: ui.Color
+    accent: ui.Color
+    accent_hover: ui.Color
+    accent_pressed: ui.Color
+    accent_soft: ui.Color
+    text: ui.Color
+    text_muted: ui.Color
+    text_dim: ui.Color
+    ok: ui.Color
+    warn: ui.Color
+    err_bg: ui.Color
+    err_border: ui.Color
+    err_text: ui.Color
+    clear: ui.Color
+    backdrop: ui.Color
+    white: ui.Color
+}
+
+fn hex_col(rgb: u32, a: f32) -> ui.Color {
+    ui.Color.srgb(((rgb >> 16) & 0xff).to_u8(), ((rgb >> 8) & 0xff).to_u8(), (rgb & 0xff).to_u8(), a)
+}
+
+fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            bg: hex_col(0x0a0a0a, 1.0)
+            pane_bg: hex_col(0x111114, 1.0)
+            header_bg: hex_col(0x0d0d10, 1.0)
+            card_bg: hex_col(0x18181c, 1.0)
+            card_hover: hex_col(0x202026, 1.0)
+            input_bg: hex_col(0x0c0c0f, 1.0)
+            border: hex_col(0x26262c, 1.0)
+            accent: hex_col(0xdc1f3a, 1.0)
+            accent_hover: hex_col(0xf03852, 1.0)
+            accent_pressed: hex_col(0xb91830, 1.0)
+            accent_soft: hex_col(0xdc1f3a, 0.16)
+            text: hex_col(0xf4f4f5, 1.0)
+            text_muted: hex_col(0xa1a1aa, 1.0)
+            text_dim: hex_col(0x71717a, 1.0)
+            ok: hex_col(0x22c55e, 1.0)
+            warn: hex_col(0xf59e0b, 1.0)
+            err_bg: hex_col(0x3f1218, 1.0)
+            err_border: hex_col(0xdc1f3a, 0.85)
+            err_text: hex_col(0xfecdd3, 1.0)
+            clear: ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+            backdrop: ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.62 }
+            white: ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+        }
+    } else {
+        Palette {
+            bg: hex_col(0xf1f1f4, 1.0)
+            pane_bg: hex_col(0xffffff, 1.0)
+            header_bg: hex_col(0xfafafc, 1.0)
+            card_bg: hex_col(0xf4f4f6, 1.0)
+            card_hover: hex_col(0xe9e9ee, 1.0)
+            input_bg: hex_col(0xfcfcfd, 1.0)
+            border: hex_col(0xd4d4dc, 1.0)
+            accent: hex_col(0xc81b34, 1.0)
+            accent_hover: hex_col(0xdc1f3a, 1.0)
+            accent_pressed: hex_col(0xa51429, 1.0)
+            accent_soft: hex_col(0xc81b34, 0.12)
+            text: hex_col(0x18181b, 1.0)
+            text_muted: hex_col(0x52525b, 1.0)
+            text_dim: hex_col(0x71717a, 1.0)
+            ok: hex_col(0x15803d, 1.0)
+            warn: hex_col(0xb45309, 1.0)
+            err_bg: hex_col(0xfef2f2, 1.0)
+            err_border: hex_col(0xdc2626, 0.75)
+            err_text: hex_col(0x991b1b, 1.0)
+            clear: ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+            backdrop: ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.42 }
+            white: ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+        }
+    }
+}
+
+pub const IO_ACTION_NONE: u32 = 0
+pub const IO_ACTION_COPY: u32 = 1
+pub const IO_ACTION_DOWNLOAD: u32 = 2
+pub const IO_ACTION_UPLOAD: u32 = 3
+
+// Font faces matching pkg/ui/web/js/abi.js FACE enum.
+const FACE_REGULAR: u8 = 0
+const FACE_MEDIUM: u8 = 1
+const FACE_SEMIBOLD: u8 = 2
+const FACE_BOLD: u8 = 3
+const FACE_MONO: u8 = 4
+
+pub enum Msg {
+    Noop
+    SetSearch { value: str }
+    ClearSearch
+    ToggleCategory { name: str }
+    ToggleFav { op_ix: u64 }
+    AddOp { op_ix: u64 }
+    RemoveStep { uid: u64 }
+    ToggleStepEnabled { uid: u64 }
+    ToggleStepBreakpoint { uid: u64 }
+    MoveStepUp { uid: u64 }
+    MoveStepDown { uid: u64 }
+    SetStepArgs { uid: u64, value: str }
+    ClearRecipe
+    Bake
+    StepOnce
+    ResetStep
+    ToggleAutoBake { next: bool }
+    ToggleTrace { next: bool }
+    ToggleTheme
+    ToggleSamples
+    ToggleAbout
+    CloseModals
+    LoadSample { ix: u64 }
+    ClearInput
+    ClearOutput
+    OutputToInput
+    RequestCopy
+    RequestDownload
+    RequestUpload
+}
+
+pub struct RecipeCard {
+    pub uid: u64
+    pub op_id: str
+    pub name: str
+    pub args: str
+    pub hint: str
+    pub enabled: bool = true
+    pub breakpoint: bool = false
+}
+
+pub struct ChefApp {
+    pub dark: bool = true
+    pub auto_bake: bool = true
+    pub show_trace: bool = false
+    pub show_samples: bool = false
+    pub show_about: bool = false
+    pub search: str = ""
+    pub categories: Vec<str> = []
+    pub expanded: Vec<bool> = []
+    pub ops: Vec<OpDef> = []
+    pub favs: Vec<bool> = []
+    pub samples: Vec<SampleRecipe> = []
+    pub steps: Vec<RecipeCard> = []
+    pub next_uid: u64 = 1
+    pub step_cursor: u64 = 0
+    pub input_bytes: Vec<u8> = []
+    pub output_bytes: Vec<u8> = []
+    pub input_rev: u64 = 1
+    pub output_rev: u64 = 1
+    pub trace_lines: Vec<str> = []
+    pub error_msg: str = ""
+    pub status_msg: str = "Ready"
+    pub pending_io: Vec<u32> = []
+}
+
+fn count_lines(bytes: [u8]) -> u64 {
+    if bytes.len() == 0 { return 0 }
+    let lines: u64 = 1
+    for b in bytes {
+        if b == '\n' { lines += 1 }
+    }
+    lines
+}
+
+fn truncate_str(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    let end = max_bytes
+    while end > 0 && (s.byte(end) & 0xc0) == 0x80 {
+        end -= 1
+    }
+    s[0..end].clone()
+}
+
+fn clone_bytes(src: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(src.len())
+    for b in src { out.push(b) }
+    out
+}
+
+fn str_to_vec(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+fn find_step_ix(steps: [RecipeCard], uid: u64) -> Option<u64> {
+    for i in 0..steps.len() {
+        if steps[i].uid == uid { return .Some(i) }
+    }
+    .None
+}
+
+fn find_op_for_sample(ops: [OpDef], id: str, args: str) -> Option<u64> {
+    let lower = to_lower_ascii(id)
+    let fallback: Option<u64> = .None
+    for i in 0..ops.len() {
+        if to_lower_ascii(ops[i].id) == lower {
+            if ops[i].default_args == args { return .Some(i) }
+            if fallback is .None { fallback = .Some(i) }
+        }
+    }
+    fallback
+}
+
+fn find_category_ix(cats: [str], name: str) -> Option<u64> {
+    for i in 0..cats.len() {
+        if cats[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+pub fn ChefApp.new() -> ChefApp {
+    let categories = catalog_categories()
+    let expanded: Vec<bool> = Vec.with_capacity(categories.len())
+    for cat in categories {
+        let open = cat == "Favourites" || cat == "Data format" || cat == "Encryption / Encoding"
+        expanded.push(open)
+    }
+    let ops = catalog_ops()
+    let favs: Vec<bool> = Vec.with_capacity(ops.len())
+    for op in ops {
+        favs.push(is_default_favourite(op.id, op.name))
+    }
+    let samples = sample_recipes()
+    let app = ChefApp {
+        categories
+        expanded
+        ops
+        favs
+        samples
+    }
+    // Load the first sample recipe immediately so the 4-pane UI looks alive on first open.
+    if app.samples.len() > 0 {
+        app.load_sample_ix(0)
+    }
+    app
+}
+
+fn ChefApp.set_output(mut s: ChefApp, move bytes: Vec<u8>) {
+    s.output_bytes = move bytes
+    s.output_rev += 1
+}
+
+pub fn ChefApp.set_input_bytes(mut s: ChefApp, data: [u8]) {
+    s.input_bytes = clone_bytes(data)
+    s.input_rev += 1
+    s.step_cursor = 0
+    if s.auto_bake {
+        s.run_bake(0)
+    }
+}
+
+pub fn ChefApp.take_io_action(mut s: ChefApp) -> u32 {
+    if s.pending_io.len() == 0 { return IO_ACTION_NONE }
+    let first = s.pending_io[0]
+    let next: Vec<u32> = Vec.with_capacity(s.pending_io.len() - 1)
+    for i in 1..s.pending_io.len() { next.push(s.pending_io[i]) }
+    s.pending_io = move next
+    first
+}
+
+fn ChefApp.add_op_by_def(mut s: ChefApp, op_id: str, name: str, args: str, hint: str) {
+    let uid = s.next_uid
+    s.next_uid += 1
+    s.steps.push(RecipeCard {
+        uid
+        op_id: op_id.clone()
+        name: name.clone()
+        args: args.clone()
+        hint: hint.clone()
+        enabled: true
+        breakpoint: false
+    })
+}
+
+fn ChefApp.load_sample_ix(mut s: ChefApp, ix: u64) {
+    if ix >= s.samples.len() { return }
+    let sample_name = s.samples[ix].name.clone()
+    let sample_input = s.samples[ix].input.clone()
+    s.steps.clear()
+    s.step_cursor = 0
+    s.error_msg = ""
+    s.trace_lines.clear()
+    let n = s.samples[ix].steps.len()
+    for i in 0..n {
+        let st_id = s.samples[ix].steps[i].id.clone()
+        let st_args = s.samples[ix].steps[i].args.clone()
+        match find_op_for_sample(s.ops.view_of(), st_id, st_args) {
+            .Some(oi) => {
+                let name = s.ops[oi].name.clone()
+                let hint = s.ops[oi].hint.clone()
+                s.add_op_by_def(st_id, name, st_args, hint)
+            }
+            .None => s.add_op_by_def(st_id, st_id, st_args, ""),
+        }
+    }
+    s.input_bytes = str_to_vec(sample_input)
+    s.input_rev += 1
+    s.show_samples = false
+    s.status_msg = "Loaded $sample_name"
+    s.run_bake(0)
+}
+
+/// Runs enabled recipe steps. When `max_steps > 0`, stops after `max_steps` enabled steps
+/// (used by the Step button). Honors breakpoints only when `stop_at_bp` is true.
+pub fn ChefApp.run_bake(mut s: ChefApp, max_steps: u64) {
+    s.error_msg = ""
+    s.trace_lines.clear()
+
+    let ids: Vec<str> = []
+    let args: Vec<str> = []
+    let enabled: Vec<bool> = []
+    let bp_index: Option<u64> = .None
+    let active_count: u64 = 0
+
+    for card in s.steps {
+        if !card.enabled { continue }
+        if max_steps > 0 && active_count >= max_steps { break }
+        if max_steps == 0 && card.breakpoint && bp_index is .None {
+            bp_index = .Some(active_count)
+            break
+        }
+        ids.push(card.op_id.clone())
+        args.push(card.args.clone())
+        enabled.push(true)
+        active_count += 1
+    }
+
+    if active_count == 0 {
+        s.set_output(clone_bytes(s.input_bytes.view_of()))
+        s.status_msg = if bp_index is .Some(_) { "Paused at breakpoint 1" } else { "Pass-through" }
+        return
+    }
+
+    let recipe = build_recipe_str(ids.view_of(), args.view_of(), enabled.view_of())
+    let input_copy = clone_bytes(s.input_bytes.view_of())
+    let ran_ok = true
+    let err_text = ""
+    let out_bytes: Vec<u8> = []
+    let logs: Vec<str> = []
+
+    provide { WebRandom, WebClock } {
+        try {
+            let (res, trace) = bake_recipe_web(recipe, move input_copy, s.show_trace)?
+            out_bytes = move res
+            logs = move trace
+        } catch {
+            ChefError { message, .. } => {
+                ran_ok = false
+                err_text = message.clone()
+            }
+        }
+    }
+
+    if ran_ok {
+        s.set_output(move out_bytes)
+        s.trace_lines = move logs
+        s.status_msg = match bp_index {
+            .Some(at) => "Paused before step ${at + 1} ($active_count ran)"
+            .None => if max_steps > 0 { "Stepped $active_count op(s)" } else { "Baked $active_count op(s)" }
+        }
+    } else {
+        s.error_msg = err_text
+        s.status_msg = "Error"
+    }
+}
+
+fn swap_steps(mut steps: Vec<RecipeCard>, i: u64, j: u64) {
+    let a = steps[i].clone()
+    let b = steps[j].clone()
+    steps[i] = move b
+    steps[j] = move a
+}
+
+pub fn update_app(mut s: ChefApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.Noop => ()
+        Msg.SetSearch { value } => { s.search = value }
+        Msg.ClearSearch => { s.search = "" }
+        Msg.ToggleCategory { name } => {
+            if find_category_ix(s.categories.view_of(), name) is .Some(ci) {
+                s.expanded[ci] = !s.expanded[ci]
+            }
+        }
+        Msg.ToggleFav { op_ix } => {
+            if op_ix < s.favs.len() { s.favs[op_ix] = !s.favs[op_ix] }
+        }
+        Msg.AddOp { op_ix } => {
+            if op_ix < s.ops.len() {
+                let id = s.ops[op_ix].id.clone()
+                let name = s.ops[op_ix].name.clone()
+                let args = s.ops[op_ix].default_args.clone()
+                let hint = s.ops[op_ix].hint.clone()
+                s.add_op_by_def(id, name, args, hint)
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.RemoveStep { uid } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) {
+                let next: Vec<RecipeCard> = Vec.with_capacity(s.steps.len() - 1)
+                for i in 0..s.steps.len() {
+                    if i != ix { next.push(s.steps[i].clone()) }
+                }
+                s.steps = move next
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.ToggleStepEnabled { uid } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) {
+                s.steps[ix].enabled = !s.steps[ix].enabled
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.ToggleStepBreakpoint { uid } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) {
+                s.steps[ix].breakpoint = !s.steps[ix].breakpoint
+            }
+        }
+        Msg.MoveStepUp { uid } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) && ix > 0 {
+                swap_steps(mut s.steps, ix - 1, ix)
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.MoveStepDown { uid } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) && ix + 1 < s.steps.len() {
+                swap_steps(mut s.steps, ix, ix + 1)
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.SetStepArgs { uid, value } => {
+            if find_step_ix(s.steps.view_of(), uid) is .Some(ix) {
+                s.steps[ix].args = value
+                s.step_cursor = 0
+                if s.auto_bake { s.run_bake(0) }
+            }
+        }
+        Msg.ClearRecipe => {
+            s.steps.clear()
+            s.step_cursor = 0
+            s.error_msg = ""
+            s.trace_lines.clear()
+            if s.auto_bake { s.run_bake(0) } else { s.status_msg = "Recipe cleared" }
+        }
+        Msg.Bake => {
+            s.step_cursor = 0
+            s.run_bake(0)
+        }
+        Msg.StepOnce => {
+            let total_enabled: u64 = 0
+            for c in s.steps { if c.enabled { total_enabled += 1 } }
+            if total_enabled == 0 {
+                s.run_bake(0)
+            } else {
+                s.step_cursor = if s.step_cursor >= total_enabled { 1 } else { s.step_cursor + 1 }
+                s.run_bake(s.step_cursor)
+            }
+        }
+        Msg.ResetStep => { s.step_cursor = 0; s.run_bake(0) }
+        Msg.ToggleAutoBake { next } => {
+            s.auto_bake = next
+            if next { s.run_bake(0) }
+        }
+        Msg.ToggleTrace { next } => {
+            s.show_trace = next
+            s.run_bake(0)
+        }
+        Msg.ToggleTheme => { s.dark = !s.dark }
+        Msg.ToggleSamples => {
+            s.show_samples = !s.show_samples
+            if s.show_samples { s.show_about = false }
+        }
+        Msg.ToggleAbout => {
+            s.show_about = !s.show_about
+            if s.show_about { s.show_samples = false }
+        }
+        Msg.CloseModals => {
+            s.show_samples = false
+            s.show_about = false
+        }
+        Msg.LoadSample { ix } => { s.load_sample_ix(ix) }
+        Msg.ClearInput => {
+            s.input_bytes.clear()
+            s.input_rev += 1
+            s.step_cursor = 0
+            if s.auto_bake { s.run_bake(0) }
+        }
+        Msg.ClearOutput => {
+            s.set_output([])
+            s.error_msg = ""
+            s.trace_lines.clear()
+            s.status_msg = "Output cleared"
+        }
+        Msg.OutputToInput => {
+            let out_copy = clone_bytes(s.output_bytes.view_of())
+            s.input_bytes = move out_copy
+            s.input_rev += 1
+            s.step_cursor = 0
+            if s.auto_bake { s.run_bake(0) }
+        }
+        Msg.RequestCopy => { s.pending_io.push(IO_ACTION_COPY) }
+        Msg.RequestDownload => { s.pending_io.push(IO_ACTION_DOWNLOAD) }
+        Msg.RequestUpload => { s.pending_io.push(IO_ACTION_UPLOAD) }
+    }
+    cmds
+}
+
+fn btn_style(mut v: ui.View<Msg>, bg: ui.Color, hover: ui.Color, fg: ui.Color, border: ui.Color, size: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(hover)
+        color: .Some(fg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 }
+        font: ui.Font.sized(size, FACE_MEDIUM)
+    })
+}
+
+fn txt_pad_style(mut v: ui.View<Msg>, fg: ui.Color, size: f32, face: u8, right_pad: f32) -> ui.StyleId {
+    let _ = right_pad
+    v.style(ui.Style {
+        color: .Some(fg)
+        font: ui.Font.sized(size, face)
+    })
+}
+
+fn draw_header(s: ChefApp, p: Palette, mut v: ui.View<Msg>) {
+    let hdr_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 0.0 }
+    })
+    let title_st = txt_pad_style(mut v, p.text, 15.0, FACE_BOLD, 24.0)
+    let badge_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent_hover)
+        radius: 4.0
+        pad: ui.Insets { left: 8.0, top: 2.0, right: 8.0, bottom: 2.0 }
+        font: ui.Font.sized(10.5, FACE_MONO)
+    })
+    let dot_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        radius: 4.0
+    })
+    let status_st = txt_pad_style(mut v, p.text_muted, 11.5, FACE_MONO, 24.0)
+    let nav_btn = btn_style(mut v, p.card_bg, p.card_hover, p.text, p.border, 11.5)
+    let active_btn = btn_style(mut v, p.accent_soft, p.accent_soft, p.accent_hover, p.accent, 11.5)
+
+    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .SpaceBetween, style: hdr_st }) { mut v =>
+        v.row("hdr_left", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            v.rect("brand_dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot_st })
+            v.text_box("brand_name", "BLOODCHEF", .Fixed { pt: 120.0 }, .Hug, title_st)
+            v.text_box("brand_ver", "v0.9.1 · WASM", .Fixed { pt: 118.0 }, .Hug, badge_st)
+            v.text_box("hdr_status", s.status_msg, .Fixed { pt: 240.0 }, .Hug, status_st)
+        }
+        v.row("hdr_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+            v.button_box("btn_samples", "Samples", .Fixed { pt: 78.0 }, .Fixed { pt: 28.0 }, if s.show_samples { active_btn } else { nav_btn }, Msg.ToggleSamples)
+            v.button_box("btn_trace", if s.show_trace { "Trace: On" } else { "Trace: Off" }, .Fixed { pt: 90.0 }, .Fixed { pt: 28.0 }, if s.show_trace { active_btn } else { nav_btn }, Msg.ToggleTrace { next: !s.show_trace })
+            v.button_box("btn_theme", if s.dark { "Light" } else { "Dark" }, .Fixed { pt: 62.0 }, .Fixed { pt: 28.0 }, nav_btn, Msg.ToggleTheme)
+            v.button_box("btn_about", "About", .Fixed { pt: 66.0 }, .Fixed { pt: 28.0 }, if s.show_about { active_btn } else { nav_btn }, Msg.ToggleAbout)
+        }
+    }
+}
+
+fn draw_ops_pane(s: ChefApp, p: Palette, mut v: ui.View<Msg>) {
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.pane_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        clip_children: true
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
+    })
+    let sec_title_st = txt_pad_style(mut v, p.text_muted, 11.0, FACE_SEMIBOLD, 18.0)
+    let count_st = txt_pad_style(mut v, p.text_dim, 10.5, FACE_MONO, 8.0)
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 5.0
+        font: ui.Font.sized(12.0, FACE_REGULAR)
+    })
+    let cat_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.card_hover)
+        color: .Some(p.text)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 }
+        font: ui.Font.sized(11.5, FACE_SEMIBOLD)
+    })
+    let op_st = v.style(ui.Style {
+        bg: .Some(p.clear)
+        hover_bg: .Some(p.card_hover)
+        pressed_bg: .Some(p.accent_soft)
+        color: .Some(p.text)
+        radius: 4.0
+        pad: ui.Insets { left: 8.0, top: 5.0, right: 6.0, bottom: 5.0 }
+        font: ui.Font.sized(12.0, FACE_REGULAR)
+    })
+    let star_on = v.style(ui.Style {
+        bg: .Some(p.clear)
+        hover_bg: .Some(p.card_hover)
+        color: .Some(p.warn)
+        radius: 4.0
+        pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0 }
+        font: ui.Font.sized(12.0, FACE_REGULAR)
+    })
+    let star_off = v.style(ui.Style {
+        bg: .Some(p.clear)
+        hover_bg: .Some(p.card_hover)
+        color: .Some(p.text_dim)
+        radius: 4.0
+        pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0 }
+        font: ui.Font.sized(12.0, FACE_REGULAR)
+    })
+    let clr_st = btn_style(mut v, p.card_bg, p.card_hover, p.text_muted, p.border, 11.0)
+    let hint_st = v.style(ui.Style { color: .Some(p.text_dim), font: ui.Font.sized(11.0, FACE_REGULAR) })
+    let has_search = !s.search.trim().is_empty()
+
+    v.col("ops_pane", ui.Box { w: .Fixed { pt: 276.0 }, h: .Fill, style: pane_st }) { mut v =>
+        v.col("ops_top", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: sec_hdr_st }) { mut v =>
+            v.row("ops_title_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text_box("ops_title", "OPERATIONS", .Fixed { pt: 120.0 }, .Hug, sec_title_st)
+                v.text_box("ops_total", "${s.ops.len()}", .Fixed { pt: 40.0 }, .Hug, count_st)
+            }
+            v.row("ops_search_row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                v.field("op_search", "Search operations...", s.search, ui.FieldSpec {
+                    w: .Fill
+                    h: .Fixed { pt: 30.0 }
+                    style: field_st
+                }, { move val => Msg.SetSearch { value: move val } })
+                if has_search {
+                    v.button_styled("op_search_clr", "x", clr_st, Msg.ClearSearch)
+                }
+            }
+        }
+        v.scroll("ops_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0), gap: 3.0 }) { mut v =>
+            if has_search {
+                let shown: u64 = 0
+                for i in 0..s.ops.len() {
+                    if !op_matches_query(s.ops[i], s.search) { continue }
+                    shown += 1
+                    let op_ix = i
+                    let is_fav = s.favs[i]
+                    let op_name = s.ops[i].name.clone()
+                    v.row_at("srch", op_ix, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                        v.button_box("add", op_name, .Fill, .Fixed { pt: 26.0 }, op_st, Msg.AddOp { op_ix })
+                        v.button_box("fav", if is_fav { "*" } else { "+" }, .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, if is_fav { star_on } else { star_off }, Msg.ToggleFav { op_ix })
+                    }
+                }
+                if shown == 0 {
+                    v.text("no_ops", "No matching operations", hint_st)
+                }
+            } else {
+                for ci in 0..s.categories.len() {
+                    let cat_name = s.categories[ci].clone()
+                    let is_open = s.expanded[ci]
+                    let is_fav_cat = cat_name == "Favourites"
+                    let cat_count: u64 = 0
+                    for oi in 0..s.ops.len() {
+                        if (is_fav_cat && s.favs[oi]) || (!is_fav_cat && s.ops[oi].category == cat_name) {
+                            cat_count += 1
+                        }
+                    }
+                    let marker = if is_open { "v " } else { "> " }
+                    let label = "$marker$cat_name ($cat_count)"
+                    v.button_box("cat_${ci}", label, .Fill, .Fixed { pt: 28.0 }, cat_st, Msg.ToggleCategory { name: cat_name.clone() })
+                    if is_open {
+                        for oi in 0..s.ops.len() {
+                            if is_fav_cat && !s.favs[oi] { continue }
+                            if !is_fav_cat && s.ops[oi].category != cat_name { continue }
+                            let is_fav = s.favs[oi]
+                            let op_name = s.ops[oi].name.clone()
+                            let row_key = "${ci}_${oi}"
+                            v.row("op_$row_key", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                                v.button_box("add", op_name, .Fill, .Fixed { pt: 25.0 }, op_st, Msg.AddOp { op_ix: oi })
+                                v.button_box("fav", if is_fav { "*" } else { "+" }, .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, if is_fav { star_on } else { star_off }, Msg.ToggleFav { op_ix: oi })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_recipe_pane(s: ChefApp, p: Palette, mut v: ui.View<Msg>) {
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.pane_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        clip_children: true
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
+    })
+    let sec_title_st = txt_pad_style(mut v, p.text_muted, 11.0, FACE_SEMIBOLD, 18.0)
+    let count_st = txt_pad_style(mut v, p.text_dim, 10.5, FACE_MONO, 14.0)
+    let sm_btn = btn_style(mut v, p.card_bg, p.card_hover, p.text_muted, p.border, 10.5)
+    let card_on_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.all(8.0)
+    })
+    let card_bp_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.warn)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.all(8.0)
+    })
+    let card_off_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        opacity: 0.6
+        pad: ui.Insets.all(8.0)
+    })
+    let step_title_st = txt_pad_style(mut v, p.text, 12.0, FACE_SEMIBOLD, 12.0)
+    let hint_st = txt_pad_style(mut v, p.text_dim, 10.5, FACE_MONO, 8.0)
+    let empty_st = txt_pad_style(mut v, p.text_dim, 12.0, FACE_REGULAR, 8.0)
+    let arg_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 4.0
+        font: ui.Font.sized(11.5, FACE_MONO)
+    })
+    let bake_btn_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.accent_hover)
+        pressed_bg: .Some(p.accent_pressed)
+        color: .Some(p.white)
+        radius: 6.0
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0 }
+        font: ui.Font.sized(12.5, FACE_BOLD)
+    })
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.all(10.0)
+    })
+    let step_btn_st = btn_style(mut v, p.card_bg, p.card_hover, p.text, p.border, 11.5)
+    let auto_on = btn_style(mut v, p.accent_soft, p.accent_soft, p.accent_hover, p.accent, 11.0)
+    let auto_off = btn_style(mut v, p.card_bg, p.card_hover, p.text_muted, p.border, 11.0)
+
+    let sm_icon = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.card_hover)
+        pressed_bg: .Some(p.card_hover)
+        color: .Some(p.text_muted)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets { left: 4.0, top: 3.0, right: 4.0, bottom: 3.0 }
+        font: ui.Font.sized(10.5, FACE_MEDIUM)
+    })
+    let sm_icon_accent = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        hover_bg: .Some(p.accent_soft)
+        pressed_bg: .Some(p.accent_soft)
+        color: .Some(p.accent_hover)
+        border: .Some(p.accent)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets { left: 4.0, top: 3.0, right: 4.0, bottom: 3.0 }
+        font: ui.Font.sized(10.5, FACE_MEDIUM)
+    })
+    let sm_icon_warn = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.card_hover)
+        pressed_bg: .Some(p.card_hover)
+        color: .Some(p.warn)
+        border: .Some(p.warn)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets { left: 4.0, top: 3.0, right: 4.0, bottom: 3.0 }
+        font: ui.Font.sized(10.5, FACE_MEDIUM)
+    })
+
+    v.col("recipe_pane", ui.Box { w: .Fixed { pt: 344.0 }, h: .Fill, style: pane_st }) { mut v =>
+        v.row("rec_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sec_hdr_st }) { mut v =>
+            v.row("rec_hdr_l", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text_box("rec_title", "RECIPE", .Fixed { pt: 64.0 }, .Hug, sec_title_st)
+                v.text_box("rec_count", "${s.steps.len()} step(s)", .Fixed { pt: 90.0 }, .Hug, count_st)
+            }
+            v.button_box("rec_clear", "Clear", .Fixed { pt: 56.0 }, .Fixed { pt: 24.0 }, sm_btn, Msg.ClearRecipe)
+        }
+        v.scroll("rec_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
+            if s.steps.len() == 0 {
+                v.text_box("rec_empty", "Click an operation on the left to build a recipe, or open Samples.", .Fill, .Hug, empty_st)
+            }
+            for i in 0..s.steps.len() {
+                let uid = s.steps[i].uid
+                let name = s.steps[i].name.clone()
+                let args = s.steps[i].args.clone()
+                let hint = s.steps[i].hint.clone()
+                let en = s.steps[i].enabled
+                let bp = s.steps[i].breakpoint
+                let cst = if !en { card_off_st } else if bp { card_bp_st } else { card_on_st }
+                v.col_at("step", uid, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: cst }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
+                        v.text_box("name", "${i + 1}. $name", .Fill, .Hug, step_title_st)
+                        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                            v.button_box("bp", "BP", .Fixed { pt: 34.0 }, .Fixed { pt: 22.0 }, if bp { sm_icon_warn } else { sm_icon }, Msg.ToggleStepBreakpoint { uid })
+                            v.button_box("en", if en { "On" } else { "Off" }, .Fixed { pt: 36.0 }, .Fixed { pt: 22.0 }, if en { sm_icon_accent } else { sm_icon }, Msg.ToggleStepEnabled { uid })
+                            v.button_box("up", "^", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, sm_icon, Msg.MoveStepUp { uid })
+                            v.button_box("dn", "v", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, sm_icon, Msg.MoveStepDown { uid })
+                            v.button_box("rm", "x", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, sm_icon, Msg.RemoveStep { uid })
+                        }
+                    }
+                    v.field("arg", "Flags / args", args, ui.FieldSpec {
+                        w: .Fill
+                        h: .Fixed { pt: 28.0 }
+                        style: arg_st
+                    }, { move val => Msg.SetStepArgs { uid, value: move val } })
+                    if !hint.is_empty() {
+                        v.text_box("hint", hint, .Fill, .Hug, hint_st)
+                    }
+                }
+            }
+        }
+        v.col("rec_bar", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: bar_st }) { mut v =>
+            v.row("rec_actions", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.button_box("btn_bake", "BAKE!", .Fill, .Fixed { pt: 34.0 }, bake_btn_st, Msg.Bake)
+                v.button_box("btn_step", "Step", .Fixed { pt: 68.0 }, .Fixed { pt: 34.0 }, step_btn_st, Msg.StepOnce)
+            }
+            v.row("rec_opts", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.toggle_on_styled("tog_auto", if s.auto_bake { "Auto Bake: ON" } else { "Auto Bake: OFF" }, s.auto_bake, if s.auto_bake { auto_on } else { auto_off }, { next => Msg.ToggleAutoBake { next } })
+                if s.step_cursor > 0 {
+                    v.button_box("btn_rst", "Reset", .Fixed { pt: 60.0 }, .Fixed { pt: 24.0 }, sm_btn, Msg.ResetStep)
+                }
+            }
+        }
+    }
+}
+
+fn draw_io_pane(s: ChefApp, p: Palette, mut v: ui.View<Msg>) {
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.pane_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        clip_children: true
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 }
+    })
+    let sec_title_st = txt_pad_style(mut v, p.text_muted, 11.0, FACE_SEMIBOLD, 18.0)
+    let stat_st = txt_pad_style(mut v, p.text_dim, 10.5, FACE_MONO, 18.0)
+    let tb_btn = btn_style(mut v, p.card_bg, p.card_hover, p.text, p.border, 10.5)
+    let area_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        color: .Some(p.clear)
+        font: ui.Font.sized(12.0, FACE_MONO)
+    })
+    let err_st = v.style(ui.Style {
+        bg: .Some(p.err_bg)
+        border: .Some(p.err_border)
+        border_w: 1.0
+        color: .Some(p.err_text)
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 }
+        font: ui.Font.sized(11.5, FACE_MONO)
+    })
+    let trace_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        color: .Some(p.text_muted)
+        pad: ui.Insets { left: 10.0, top: 5.0, right: 10.0, bottom: 5.0 }
+        font: ui.Font.sized(10.5, FACE_MONO)
+    })
+    let in_len = s.input_bytes.len()
+    let in_lines = count_lines(s.input_bytes.view_of())
+    let out_len = s.output_bytes.len()
+    let out_lines = count_lines(s.output_bytes.view_of())
+
+    v.col("io_pane", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        // Input (top half)
+        v.col("input_pane", ui.Box { w: .Fill, h: .Fill, style: pane_st }) { mut v =>
+            v.row("in_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sec_hdr_st }) { mut v =>
+                v.row("in_hdr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("in_title", "INPUT", .Fixed { pt: 58.0 }, .Hug, sec_title_st)
+                    v.text_box("in_stats", "$in_len B · $in_lines L", .Fixed { pt: 140.0 }, .Hug, stat_st)
+                }
+                v.row("in_hdr_r", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.button_box("btn_upload", "Load file", .Fixed { pt: 80.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.RequestUpload)
+                    v.button_box("btn_in_clr", "Clear", .Fixed { pt: 56.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.ClearInput)
+                }
+            }
+            // Empty-value field emits the exact rect under label "Input data" for chef_io.js textarea overlay.
+            v.field("input_area", "Input data", "", ui.FieldSpec {
+                w: .Fill
+                h: .Fill
+                style: area_st
+            }, { move _x => Msg.Noop })
+        }
+        // Output (bottom half)
+        v.col("output_pane", ui.Box { w: .Fill, h: .Fill, style: pane_st }) { mut v =>
+            v.row("out_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sec_hdr_st }) { mut v =>
+                v.row("out_hdr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("out_title", "OUTPUT", .Fixed { pt: 70.0 }, .Hug, sec_title_st)
+                    v.text_box("out_stats", "$out_len B · $out_lines L", .Fixed { pt: 140.0 }, .Hug, stat_st)
+                }
+                v.row("out_hdr_r", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.button_box("btn_swap", "To Input", .Fixed { pt: 74.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.OutputToInput)
+                    v.button_box("btn_copy", "Copy", .Fixed { pt: 54.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.RequestCopy)
+                    v.button_box("btn_save", "Save", .Fixed { pt: 54.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.RequestDownload)
+                    v.button_box("btn_out_clr", "Clear", .Fixed { pt: 56.0 }, .Fixed { pt: 24.0 }, tb_btn, Msg.ClearOutput)
+                }
+            }
+            if !s.error_msg.is_empty() {
+                v.text_box("out_err", truncate_str(s.error_msg, 240), .Fill, .Hug, err_st)
+            }
+            if s.show_trace && s.trace_lines.len() > 0 {
+                let joined = ""
+                let lim = std.num.min<u64>(s.trace_lines.len(), 6)
+                for i in 0..lim {
+                    if i > 0 { joined = "$joined\n" }
+                    joined = "$joined${s.trace_lines[i]}"
+                }
+                v.text_box("out_trace", joined, .Fill, .Hug, trace_st)
+            }
+            v.field("output_area", "Output data", "", ui.FieldSpec {
+                w: .Fill
+                h: .Fill
+                style: area_st
+            }, { move _x => Msg.Noop })
+        }
+    }
+}
+
+fn draw_modals(s: ChefApp, p: Palette, mut v: ui.View<Msg>) {
+    if !s.show_samples && !s.show_about { return }
+    let bg_st = v.style(ui.Style {
+        bg: .Some(p.backdrop)
+        overlay: true
+        blocks_input: true
+    })
+    let h_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(15.0, FACE_BOLD) })
+    let body_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(12.5, FACE_REGULAR) })
+    let warn_st = v.style(ui.Style {
+        bg: .Some(p.err_bg)
+        border: .Some(p.err_border)
+        border_w: 1.0
+        color: .Some(p.err_text)
+        radius: 6.0
+        pad: ui.Insets.all(10.0)
+        font: ui.Font.sized(12.0, FACE_REGULAR)
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.card_hover)
+        color: .Some(p.text)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.all(10.0)
+        font: ui.Font.sized(12.5, FACE_SEMIBOLD)
+    })
+    let close_st = btn_style(mut v, p.card_bg, p.card_hover, p.text, p.border, 12.0)
+
+    v.stack("modal_backdrop", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        let scrim_st = v.style(ui.Style { bg: .Some(p.clear), pad: ui.Insets.zero() })
+        v.rect("scrim", ui.Box { w: .Fill, h: .Fill, style: scrim_st })
+        v.on_click(Msg.CloseModals)
+        v.decorative()
+        v.col("modal_center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel_st = v.style(ui.Style {
+                bg: .Some(p.pane_bg)
+                border: .Some(p.border)
+                border_w: 1.0
+                radius: 10.0
+                pad: ui.Insets.all(18.0)
+                overlay: true
+                blocks_input: true
+            })
+            v.col("modal_dialog", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: panel_st }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, Msg.CloseModals)
+                if s.show_samples {
+                    v.row("mod_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text_box("mod_title", "Sample Recipes", .Fill, .Hug, h_st)
+                        v.button_box("mod_close", "Close", .Fixed { pt: 64.0 }, .Fixed { pt: 28.0 }, close_st, Msg.CloseModals)
+                    }
+                    v.text_box("mod_sub", "Click a sample recipe to load its steps and input:", .Fill, .Hug, body_st)
+                    for ix in 0..s.samples.len() {
+                        let sname = s.samples[ix].name.clone()
+                        let nsteps = s.samples[ix].steps.len()
+                        v.button_box("sample_${ix}", "$sname  ($nsteps step(s))", .Fill, .Fixed { pt: 36.0 }, card_st, Msg.LoadSample { ix })
+                    }
+                } else {
+                    v.row("mod_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text_box("mod_title", "About BloodChef Web", .Fill, .Hug, h_st)
+                        v.button_box("mod_close", "Close", .Fixed { pt: 64.0 }, .Fixed { pt: 28.0 }, close_st, Msg.CloseModals)
+                    }
+                    v.text_box("ab_desc", "Pure-Blood port of bloodchef-cli v0.9.1 running in WebAssembly via Blood pkg/ui + pkg/ui/web (zero Wasm imports).", .Fill, .Hug, body_st)
+                    v.text_box("ab_warn", "Pre-alpha warning: Blood std.crypto is unaudited, and this zero-import browser build uses deterministic WebRandom (not Web Crypto CSPRNG) plus zero-valued WebClock. Do not use for production cryptography.", .Fill, .Hug, warn_st)
+                    v.text_box("ab_links", "CLI: github.com/slfg/bloodChef  |  Lang: github.com/anomalyco/blood", .Fill, .Hug, body_st)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_app(s: ChefApp, mut v: ui.View<Msg>) {
+    let p = palette(s.dark)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("root_stack", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.col("app_shell", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            draw_header(s, p, mut v)
+            v.row("main_panes", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                draw_ops_pane(s, p, mut v)
+                draw_recipe_pane(s, p, mut v)
+                draw_io_pane(s, p, mut v)
+            }
+        }
+        draw_modals(s, p, mut v)
+    }
+}
