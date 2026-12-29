@@ -1,0 +1,70 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install lld (wasm-ld)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+
+      - name: Install Blood 0.0.25
+        run: |
+          set -euo pipefail
+          dest="$HOME/.blood/toolchains/v0.0.25"
+          mkdir -p "$dest"
+          curl -fsSL -o /tmp/blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz"
+          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  /tmp/blood.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/blood.tar.gz -C "$dest"
+          rm -f /tmp/blood.tar.gz
+          echo "$dest" >> "$GITHUB_PATH"
+
+      - name: Typecheck and build zero-import surface.wasm
+        env:
+          BLOOD_TOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          blood --version
+          wasm_ld="$(command -v wasm-ld || find /usr/bin -maxdepth 1 -name 'wasm-ld*' | head -n 1)"
+          test -n "$wasm_ld"
+          blood check --all-errors
+          BLOOD_WASM_LD="$wasm_ld" \
+            blood build bloodchef_web --target wasm32-unknown-unknown --emit cdylib --release -o web/surface.wasm
+          ls -lh web/surface.wasm
+          node -e "const fs=require('fs'),m=new WebAssembly.Module(fs.readFileSync('web/surface.wasm')),i=WebAssembly.Module.imports(m);console.log('imports:',i.length,'exports:',WebAssembly.Module.exports(m).length);if(i.length)process.exit(1)"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

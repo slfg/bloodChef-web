@@ -45,6 +45,10 @@ python3 -m http.server -d web 8080
 
 Then open `http://localhost:8080`.
 
+## GitHub Pages
+
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) installs Blood `0.0.25` (SHA-256 verified) and `lld`, runs `blood check --all-errors`, builds zero-import `web/surface.wasm`, and deploys `web/` to GitHub Pages (`https://slfg.github.io/bloodChef-web/`) on every push to `main` (requires **Settings → Pages → Source: GitHub Actions** enabled once).
+
 ## Links
 
 - [`bloodchef-cli`](https://github.com/slfg/bloodChef)
